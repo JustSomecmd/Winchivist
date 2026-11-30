@@ -49,16 +49,30 @@ data class HearJob(
     val lines: Int,
     /** How long its sound is, in seconds. */
     val seconds: Double?,
-    /** Whether its transcript is timed from this sound already. */
+    /** Whether its transcript's lines are timed, from whichever file of its sound that was. */
     val timed: Boolean,
-    /** The model of the timing in use, and the share of the transcript's words it found. */
+    /**
+     * The model of the timing in use and the share of the transcript's words it found, when that
+     * timing was made from the file its sound is now. Null for an episode that isn't timed, and for
+     * one timed from an earlier file.
+     */
     val timedWith: String?,
     val found: Double?,
-    /** Every model that has heard this sound. */
+    /** Every model that has heard the file its sound is now. */
     val heardWith: List<String>,
     /** Who is hearing it right now, when someone is: a computer's name, or "server" (v0.28). */
     val claimedBy: String? = null,
-)
+    /** Whether its sound is TubeArchivist's copy of its YouTube video (v0.26). */
+    val fromTubeArchivist: Boolean = false,
+) {
+    /**
+     * Whether its lines are timed from another file than its sound is now. The archiver tells a
+     * sound by its file's size and counts a hearing for that file alone, so such an episode has no
+     * model to its name and waits to be heard again, while its lines stay in use.
+     */
+    val timedFromEarlier: Boolean
+        get() = timed && timedWith == null
+}
 
 /** An episode with a transcript that the archiver can't hand out, and why. */
 class LeftOut(val title: String, val why: String)
@@ -411,6 +425,7 @@ class ComputeBox(private val app: AppGraph) {
                     (it as? JsonPrimitive)?.takeIf { name -> name.isString }?.content
                 },
             claimedBy = (job["claimed"] as? JsonObject)?.let { it.text("by") ?: ANOTHER },
+            fromTubeArchivist = sound?.text("source") == "tubearchivist",
         )
     }
 
@@ -1158,6 +1173,18 @@ class ComputeBox(private val app: AppGraph) {
                     null,
                     none,
                     claimedBy = "server",
+                ),
+                // Timed, from a copy at TubeArchivist that has another size by now
+                HearJob(
+                    214,
+                    "Wonderlust #12",
+                    2876,
+                    8_530.0,
+                    true,
+                    null,
+                    null,
+                    none,
+                    fromTubeArchivist = true,
                 ),
             )
         jobs =

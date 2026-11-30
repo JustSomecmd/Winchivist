@@ -159,7 +159,8 @@ private fun ComputeHearing(box: ComputeBox, job: HearJob) {
             listOfNotNull(
                     job.seconds?.let(::formatDuration),
                     "${job.lines} lines",
-                    job.timedWith?.let { "timed with $it now" } ?: "not timed yet",
+                    job.timedWith?.let { "timed with $it now" }
+                        ?: if (job.timedFromEarlier) EARLIER_FILE else "not timed yet",
                 )
                 .joinToString(" · "),
         style = MaterialTheme.typography.bodySmall,
@@ -659,6 +660,21 @@ private fun ComputeWaitingCard(box: ComputeBox, onItemClick: (Long) -> Unit) {
     JrwiCard(title = "Waiting to be heard") {
         val waiting = box.toHear().filter { it.itemId != box.current?.itemId }
         if (box.jobs != null && waiting.isEmpty()) JrwiMutedLine("Nothing is waiting.")
+        val earlier = waiting.filter { it.timedFromEarlier }
+        if (earlier.isNotEmpty()) {
+            // Why episodes that have timed lines wait all the same
+            val one = earlier.size == 1
+            JrwiMutedLine(
+                plural(earlier.size, "episode is", "episodes are") +
+                    " timed already, from a file that has changed since" +
+                    (if (earlier.all { it.fromTubeArchivist }) ", at TubeArchivist" else "") +
+                    ". The archiver counts a hearing for one file alone, so it wants " +
+                    (if (one) "it" else "them") +
+                    " heard again. " +
+                    (if (one) "Its" else "Their") +
+                    " lines stay in use until then."
+            )
+        }
         waiting.take(WAITING_SHOWN).forEach { job ->
             Row(
                 modifier =
@@ -680,7 +696,8 @@ private fun ComputeWaitingCard(box: ComputeBox, onItemClick: (Long) -> Unit) {
                         job.claimedBy?.let(box::whoHears)
                             ?: listOfNotNull(
                                     job.seconds?.let(::formatDuration),
-                                    job.timedWith ?: "not timed",
+                                    job.timedWith
+                                        ?: if (job.timedFromEarlier) EARLIER_FILE else "not timed",
                                 )
                                 .joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
@@ -717,4 +734,7 @@ private fun ComputeWaitingCard(box: ComputeBox, onItemClick: (Long) -> Unit) {
 }
 
 private const val WAITING_SHOWN = 12
+
+// An episode whose lines are timed, but not from the file its sound is now
+private const val EARLIER_FILE = "timed from an earlier file"
 private const val LEFT_OUT_SHOWN = 6
