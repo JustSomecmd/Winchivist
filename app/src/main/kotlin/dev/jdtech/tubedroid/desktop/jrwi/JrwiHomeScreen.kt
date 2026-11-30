@@ -346,7 +346,11 @@ private fun JrwiHomeList(model: JrwiHomeModel, onOpen: (Long) -> Unit) {
         listTop()
         if (model.continueWatching.isNotEmpty()) {
             item(key = "continue") {
-                SectionRow("Continue watching") {
+                // Back at its start when a refresh has another episode played last
+                SectionRow(
+                    "Continue watching",
+                    first = model.continueWatching.firstOrNull()?.item?.id,
+                ) {
                     items(model.continueWatching, key = { "continue:" + it.item.id }) { entry ->
                         JrwiContinueCard(
                             entry = entry,

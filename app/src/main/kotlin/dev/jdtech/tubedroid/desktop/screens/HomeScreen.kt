@@ -472,7 +472,11 @@ fun HomeContent(model: HomeModel, onWatchLater: () -> Unit) {
             }
             if (model.continueWatching.isNotEmpty()) {
                 item(key = "continue") {
-                    SectionRow("Continue watching") {
+                    // Back at its start when a refresh has something else played last
+                    SectionRow(
+                        "Continue watching",
+                        first = model.continueWatching.firstOrNull()?.key,
+                    ) {
                         items(model.continueWatching, key = { it.key }) { item ->
                             when (item) {
                                 is ContinueItem.Video ->

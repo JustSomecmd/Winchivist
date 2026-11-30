@@ -135,9 +135,11 @@ fun main(args: Array<String>) {
     }
 
     runBlocking(Dispatchers.Main) {
-        // The downloader and the app without its servers, tried for real before anything is drawn
+        // The downloader, the app without its servers and a row that gets a new first card, tried
+        // for real before anything is drawn
         checkDownloads()
         checkOfflineUse()
+        checkRowsGoToTheirStart(graph)
         val shell = Shell(graph.audio)
         val scene =
             ImageComposeScene(width = 1360, height = 860, density = Density(1f)) {

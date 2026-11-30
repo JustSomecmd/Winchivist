@@ -97,7 +97,16 @@ import org.jellyfin.sdk.model.api.MediaStreamType
 // Home
 
 /** A row on Jellyfin's home: its title and what's in it. */
-class JellyfinRow(val title: String, val items: List<BaseItemDto>, val wide: Boolean)
+/**
+ * A row of Jellyfin's Home. One with [newestFirst] has what was played last at its start, and goes
+ * back there when a refresh puts something else first.
+ */
+class JellyfinRow(
+    val title: String,
+    val items: List<BaseItemDto>,
+    val wide: Boolean,
+    val newestFirst: Boolean = false,
+)
 
 class JellyfinHomeModel(
     private val client: JellyfinClient,
@@ -151,7 +160,16 @@ class JellyfinHomeModel(
                         resume
                             .await()
                             ?.takeIf { it.isNotEmpty() }
-                            ?.let { add(JellyfinRow("Continue watching", it, wide = true)) }
+                            ?.let {
+                                add(
+                                    JellyfinRow(
+                                        "Continue watching",
+                                        it,
+                                        wide = true,
+                                        newestFirst = true,
+                                    )
+                                )
+                            }
                         nextUp
                             .await()
                             ?.takeIf { it.isNotEmpty() }
@@ -245,7 +263,10 @@ fun JellyfinHomeScreen() {
                 contentPadding = PaddingValues(top = Spacings.small, bottom = Spacings.large),
             ) {
                 items(model.rows, key = { it.title }) { row ->
-                    SectionRow(row.title) {
+                    SectionRow(
+                        row.title,
+                        first = row.items.firstOrNull()?.id.takeIf { row.newestFirst },
+                    ) {
                         items(row.items, key = { it.id }) { item ->
                             if (row.wide) {
                                 WideCard(item = item, modifier = Modifier.width(300.dp))

@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -261,15 +263,30 @@ fun Tooltip(text: String, content: @Composable () -> Unit) {
 /**
  * A row of cards that scrolls sideways, under a title, as on Jellyfin's home page. The arrows at
  * the right scroll it a screen at a time; a title with › opens the whole list.
+ *
+ * When its cards change, a row keeps to the card it was showing, so a card that comes in before
+ * that one is out of sight to the left, also in a row that was at its start. With [first], which
+ * says what's first in the row, the row goes back to its start when something else gets to be
+ * first: for a row that has the newest at its start, as Continue watching does.
  */
 @Composable
 fun SectionRow(
     title: String,
     modifier: Modifier = Modifier,
     onTitleClick: (() -> Unit)? = null,
+    first: Any? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val state = rememberLazyListState()
+    val firstShown = remember { Ref<Any?>().apply { value = first } }
+    SideEffect {
+        if (firstShown.value != first) {
+            firstShown.value = first
+            // Asked before the row is laid out with its new cards, so it never shows them from
+            // where it was
+            if (first != null) state.requestScrollToItem(0)
+        }
+    }
     val scope = rememberCoroutineScope()
     fun scrollBy(direction: Int) {
         val width = state.layoutInfo.viewportSize.width
