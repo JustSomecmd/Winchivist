@@ -345,9 +345,9 @@ private fun NewTabButton(onClick: () -> Unit) {
 private val TabShape = RoundedCornerShape(7.dp)
 
 // How much of its colour a tab has: the one that shows, one under the mouse, and the others
-private const val TAB_SHOWN_ALPHA = 0.3f
-private const val TAB_HOVERED_ALPHA = 0.2f
-private const val TAB_ALPHA = 0.1f
+private const val TAB_SHOWN_ALPHA = 0.38f
+private const val TAB_HOVERED_ALPHA = 0.26f
+private const val TAB_ALPHA = 0.18f
 
 /** How wide a tab gets while there's room for it. */
 private val TAB_MAX_WIDTH = 220.dp
