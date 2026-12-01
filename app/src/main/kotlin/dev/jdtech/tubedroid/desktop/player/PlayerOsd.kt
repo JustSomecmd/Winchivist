@@ -791,6 +791,8 @@ internal fun UpNextCard(session: PlayerSession, accent: Color, modifier: Modifie
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+        // Said outright: a colour that's partly see-through has no text colour of its own
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.widthIn(max = 460.dp),
     ) {
         Row(
