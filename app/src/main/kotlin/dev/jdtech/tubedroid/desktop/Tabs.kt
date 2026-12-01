@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.jdtech.tubedroid.desktop.jrwi.JrwiPurple
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.Tooltip
@@ -231,7 +232,8 @@ fun TabBar(tabs: Tabs, modifier: Modifier = Modifier) {
 
 /**
  * One tab: an icon, what it's called and its x. The icon is its section's, or while it has a video
- * open whether that plays or is paused, lit while it plays.
+ * open whether that plays or is paused. It's in its server's colour, lightly, and more so while it
+ * shows: the archive's purple for a JRWI tab, and the app's accent for the others.
  */
 @Composable
 private fun TabPill(
@@ -247,6 +249,10 @@ private fun TabPill(
     val title = tab.title
     val video = tab.session.takeIf { tab.player != null }
     val plays = video != null && !video.paused
+    // A video that fills the tab says whose it is: a JRWI episode can be opened from any page
+    val playing = video?.item.takeIf { !tab.playerMini }
+    val jrwi = if (playing != null) playing.jrwi != null else tab.section.group == RailGroup.JRWI
+    val tint = if (jrwi) JrwiPurple.Accent else colors.primary
     Tooltip(text = title, modifier = modifier.widthIn(max = TAB_MAX_WIDTH).fillMaxHeight()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -254,11 +260,14 @@ private fun TabPill(
                 Modifier.fillMaxHeight()
                     .clip(TabShape)
                     .background(
-                        when {
-                            selected -> colors.primary.copy(alpha = 0.16f)
-                            hovered -> colors.onSurface.copy(alpha = 0.08f)
-                            else -> Color.Transparent
-                        }
+                        tint.copy(
+                            alpha =
+                                when {
+                                    selected -> TAB_SHOWN_ALPHA
+                                    hovered -> TAB_HOVERED_ALPHA
+                                    else -> TAB_ALPHA
+                                }
+                        )
                     )
                     .hoverable(hover)
                     .onMiddleClick { onClose?.invoke() }
@@ -273,7 +282,7 @@ private fun TabPill(
                         else -> "ic_pause"
                     },
                 contentDescription = if (video == null) null else if (plays) "Plays" else "Paused",
-                tint = if (plays || selected) colors.primary else colors.onSurfaceVariant,
+                tint = tint,
                 modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(8.dp))
@@ -334,6 +343,11 @@ private fun NewTabButton(onClick: () -> Unit) {
 }
 
 private val TabShape = RoundedCornerShape(7.dp)
+
+// How much of its colour a tab has: the one that shows, one under the mouse, and the others
+private const val TAB_SHOWN_ALPHA = 0.3f
+private const val TAB_HOVERED_ALPHA = 0.2f
+private const val TAB_ALPHA = 0.1f
 
 /** How wide a tab gets while there's room for it. */
 private val TAB_MAX_WIDTH = 220.dp

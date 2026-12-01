@@ -318,7 +318,8 @@ private fun render(args: Array<String>) {
         tabs.select(videoTab)
         capture("tabs")
         // As many as get narrow, each still with its icon and its x
-        repeat(14) { tabs.add(Section.entries[it % 4]) }
+        val sections = listOf(Section.HOME, Section.JRWI_HOME, Section.CHANNELS, Section.JRWI_SHOWS)
+        repeat(14) { tabs.add(sections[it % sections.size]) }
         tabs.select(videoTab)
         capture("tabs-many")
         scene.close()
