@@ -7,10 +7,11 @@ import dev.jdtech.tubedroid.desktop.player.playbackSource
 /**
  * Tries going through a JRWI show for real, against the made-up archive: after an episode's video,
  * what's up next and what then plays has to be the show's next episode as the archive lists them,
- * nothing at the show's end, with the audio and a TubeArchivist playlist going on as they did. The
- * build on GitHub runs it with the page renders. It throws at the first thing that isn't so.
+ * nothing at the show's end, with the audio and a TubeArchivist playlist going on as they did.
+ * [fromPlaylist] is a video of the made-up TubeArchivist's, played from a playlist. The build on
+ * GitHub runs it with the page renders. It throws at the first thing that isn't so.
  */
-internal suspend fun checkThroughShow(graph: AppGraph) {
+internal suspend fun checkThroughShow(graph: AppGraph, fromPlaylist: PlayerRequest.Ta) {
     val episodes = SampleArchive.episodes
     // An episode's video straight from the archive, which nothing followed before
     val source = playbackSource(graph, PlayerRequest.Jrwi(episodes[1].id, audio = false))
@@ -44,14 +45,9 @@ internal suspend fun checkThroughShow(graph: AppGraph) {
         "the audio goes on to the next episode's audio"
     }
     // A TubeArchivist playlist keeps its own order
-    val playlist = SampleData.playlists[1]
-    val listed =
-        playbackSource(
-            graph,
-            PlayerRequest.Ta(videoId = SampleData.videos[2].youtubeId, playlistId = playlist.id),
-        )
+    val listed = playbackSource(graph, fromPlaylist)
     val video = listed.first()
-    expect(listed.isPlaylist && video.id == SampleData.videos[2].youtubeId) {
+    expect(listed.isPlaylist && video.id == fromPlaylist.videoId) {
         "a playlist's video plays from its playlist"
     }
     println(

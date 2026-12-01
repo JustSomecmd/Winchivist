@@ -154,7 +154,14 @@ private fun render(args: Array<String>) {
         checkOfflineUse()
         checkRowsGoToTheirStart(graph)
         checkTabs()
-        checkThroughShow(graph)
+        checkThroughShow(
+            graph,
+            fromPlaylist =
+                PlayerRequest.Ta(
+                    videoId = SampleData.videos[2].youtubeId,
+                    playlistId = SampleData.playlists[1].id,
+                ),
+        )
         val shell = Shell(graph.audio)
         val tabs = Tabs(graph.audio, first = shell)
         val scene =
