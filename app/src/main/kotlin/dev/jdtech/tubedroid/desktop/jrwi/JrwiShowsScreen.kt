@@ -61,6 +61,7 @@ import dev.jdtech.tubedroid.desktop.AppGraph
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.screens.RefreshButton
@@ -73,6 +74,7 @@ import dev.jdtech.tubedroid.desktop.ui.RoundIconButton
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.bleed
 import dev.jdtech.tubedroid.desktop.ui.fullDate
+import dev.jdtech.tubedroid.desktop.ui.opensTabs
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -248,6 +250,7 @@ private fun JrwiShowCard(show: JrwiShow, onClick: () -> Unit) {
             Modifier.hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clip(JrwiShape)
+                .opensTabs(onClick)
                 .clickable(onClick = onClick)
     ) {
         Box(
@@ -482,6 +485,7 @@ fun JrwiShowScreen(showId: String) {
                 }
                 return@JrwiPage
             }
+            PageName(show.name)
             val tab = model.tabs.getOrNull(model.selected)
             val gridState = tab?.let(model::gridState) ?: remember { LazyGridState() }
             val folded by

@@ -57,9 +57,12 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalWindowState
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.SIDEBAR_WIDTH
 import dev.jdtech.tubedroid.desktop.Section
 import dev.jdtech.tubedroid.desktop.Shell
-import dev.jdtech.tubedroid.desktop.ShellContent
+import dev.jdtech.tubedroid.desktop.TabStrip
+import dev.jdtech.tubedroid.desktop.Tabs
+import dev.jdtech.tubedroid.desktop.TabsContent
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiPictures
 import dev.jdtech.tubedroid.desktop.jrwi.inspectFiles
 import dev.jdtech.tubedroid.desktop.jrwi.jrwiViewerItems
@@ -140,7 +143,9 @@ fun main(args: Array<String>) {
         checkDownloads()
         checkOfflineUse()
         checkRowsGoToTheirStart(graph)
+        checkTabs()
         val shell = Shell(graph.audio)
+        val tabs = Tabs(graph.audio, first = shell)
         val scene =
             ImageComposeScene(width = 1360, height = 860, density = Density(1f)) {
                 CompositionLocalProvider(
@@ -148,7 +153,7 @@ fun main(args: Array<String>) {
                     LocalWindowState provides WindowState(),
                     LocalOwnWindowBar provides true,
                 ) {
-                    TubedroidTheme(accent = settings.accent) { WindowWithBar(shell) }
+                    TubedroidTheme(accent = settings.accent) { WindowWithBar(tabs) }
                 }
             }
         var time = 0L
@@ -290,12 +295,29 @@ fun main(args: Array<String>) {
         shell.shrinkPlayer()
         capture("player-mini")
         shell.closePlayer()
+        // Tabs: a second one on a video's page, which shows, and a third with a video open in it
+        val videoTab = tabs.add(Section.VIDEOS)
+        videoTab.open(Route.Video(SampleData.videos[0].youtubeId))
+        val playingTab = tabs.add(Section.JRWI_SHOWS)
+        playingTab.play(
+            PlayerRequest.Ta(
+                videoId = SampleData.videos[2].youtubeId,
+                playlistId = SampleData.playlists[1].id,
+            )
+        )
+        tabs.select(videoTab)
+        capture("tabs")
+        // As many as get narrow, each still with its icon and its x
+        repeat(14) { tabs.add(Section.entries[it % 4]) }
+        tabs.select(videoTab)
+        capture("tabs-many")
         scene.close()
 
         // The pages made of blocks, whole: in a tall window, and in a wide one with three columns
         for ((suffix, width, height) in
             listOf(Triple("tall", 1360, 2600), Triple("wide", 1760, 1800))) {
             val blockShell = Shell(graph.audio)
+            val blockTabs = Tabs(graph.audio, first = blockShell)
             val blockScene =
                 ImageComposeScene(width = width, height = height, density = Density(1f)) {
                     CompositionLocalProvider(
@@ -303,7 +325,7 @@ fun main(args: Array<String>) {
                         LocalWindowState provides WindowState(),
                         LocalOwnWindowBar provides true,
                     ) {
-                        TubedroidTheme(accent = settings.accent) { WindowWithBar(blockShell) }
+                        TubedroidTheme(accent = settings.accent) { WindowWithBar(blockTabs) }
                     }
                 }
             val pages =
@@ -812,14 +834,21 @@ private fun showDownloads(graph: AppGraph) {
     graph.downloads.showForPreview(whole, unfinished)
 }
 
-/** The app as its window shows it: the window's own bar, and the pages under it. */
+/** The app as its window shows it: the window's own bar with the tabs, and the pages under it. */
 @Composable
-private fun WindowWithBar(shell: Shell) {
+private fun WindowWithBar(tabs: Tabs) {
     Column(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        WindowBar(state = LocalWindowState.current, window = null, onClose = {})
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) { ShellContent(shell) }
+        WindowBar(
+            state = LocalWindowState.current,
+            window = null,
+            onClose = {},
+            tabsFrom = SIDEBAR_WIDTH,
+        ) {
+            TabStrip(tabs)
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) { TabsContent(tabs) }
     }
 }
 

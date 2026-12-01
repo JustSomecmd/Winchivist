@@ -54,6 +54,7 @@ import dev.jdtech.tubedroid.desktop.Downloads
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.player.episodeTitle
@@ -541,6 +542,7 @@ fun JellyfinItemScreen(itemId: String) {
         rememberPageModel("jellyfin_item") { scope ->
             JellyfinItemModel(app.jellyfin, scope, itemId)
         }
+    PageName(model.item?.name)
     Column(modifier = Modifier.fillMaxSize()) {
         PageBar(title = null, onBack = if (canGoBack) navigator::back else null)
         val item = model.item
@@ -805,6 +807,7 @@ fun JellyfinShowScreen(seriesId: String) {
     // Changed in Settings while the page was open: it follows
     val every = app.settings.allEpisodes
     LaunchedEffect(every) { if (model.allEpisodes != every && model.show != null) model.load() }
+    PageName(model.show?.name)
     Column(modifier = Modifier.fillMaxSize()) {
         PageBar(title = null, onBack = if (canGoBack) navigator::back else null)
         val show = model.show

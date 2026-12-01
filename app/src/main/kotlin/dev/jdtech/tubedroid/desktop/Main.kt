@@ -3,6 +3,7 @@ package dev.jdtech.tubedroid.desktop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -98,7 +99,7 @@ fun main(args: Array<String>) {
 
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)
-        val shell = remember { Shell(graph.audio) }
+        val tabs = remember { Tabs(graph.audio) }
         val trayState = rememberTrayState()
         val quit = {
             // The program hearing an episode is stopped, and where the sound got to is saved
@@ -136,7 +137,7 @@ fun main(args: Array<String>) {
         val close: () -> Unit = {
             if (tray && settings.keepInTray) {
                 // Sound keeps playing from the tray; a video has nowhere to show
-                shell.closePlayer()
+                tabs.closePlayers()
                 switch.hide()
                 releaseImageMemory()
             } else {
@@ -158,7 +159,7 @@ fun main(args: Array<String>) {
                             event.isAltPressed &&
                             event.key == Key.DirectionLeft
                     ) {
-                        shell.back()
+                        tabs.current.back()
                         true
                     } else {
                         false
@@ -168,7 +169,7 @@ fun main(args: Array<String>) {
                 // pass
                 onKeyEvent = { event ->
                     if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                        shell.back()
+                        tabs.current.back()
                         true
                     } else {
                         false
@@ -195,25 +196,41 @@ fun main(args: Array<String>) {
                     LocalOwnWindowBar provides ownBar,
                 ) {
                     TubedroidTheme(accent = graph.settings.accent) {
+                        // The first start asks for TubeArchivist; the other servers are in
+                        // Settings
+                        var skipped by remember { mutableStateOf(false) }
+                        val anySetUp =
+                            graph.settings.isConfigured ||
+                                graph.settings.isJrwiConfigured ||
+                                graph.jellyfin.isSignedIn
+                        val started = anySetUp || skipped
+                        // The tabs and their keys come with the pages
+                        if (started) TabKeys(tabs, window)
+                        val strip: (@Composable RowScope.() -> Unit)? =
+                            if (started) ({ TabStrip(tabs) }) else null
                         Column(
                             modifier =
                                 Modifier.fillMaxSize()
                                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
                             // Full screen is the video alone
-                            if (ownBar && windowState.placement != WindowPlacement.Fullscreen) {
-                                WindowBar(state = windowState, window = window, onClose = close)
+                            if (windowState.placement != WindowPlacement.Fullscreen) {
+                                if (ownBar) {
+                                    WindowBar(
+                                        state = windowState,
+                                        window = window,
+                                        onClose = close,
+                                        tabsFrom = SIDEBAR_WIDTH,
+                                        tabs = strip,
+                                    )
+                                } else if (started) {
+                                    // Under Windows' own bar, which nothing can be put in
+                                    TabBar(tabs)
+                                }
                             }
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                // The first start asks for TubeArchivist; the other servers are in
-                                // Settings
-                                var skipped by remember { mutableStateOf(false) }
-                                val anySetUp =
-                                    graph.settings.isConfigured ||
-                                        graph.settings.isJrwiConfigured ||
-                                        graph.jellyfin.isSignedIn
-                                if (anySetUp || skipped) {
-                                    ShellContent(shell)
+                                if (started) {
+                                    TabsContent(tabs)
                                 } else {
                                     SettingsScreen(
                                         firstRun = true,

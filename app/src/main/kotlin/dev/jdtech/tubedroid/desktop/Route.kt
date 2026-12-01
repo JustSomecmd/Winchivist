@@ -104,6 +104,22 @@ enum class RailGroup {
 }
 
 /**
+ * What a tab on this section's first page is called: the section's name, with its server's after it
+ * where another server has a section of the same name, as each has a Home.
+ */
+val Section.tabLabel: String
+    get() {
+        val server =
+            when (group) {
+                RailGroup.TUBEARCHIVIST -> "TubeArchivist"
+                RailGroup.JRWI -> "JRWI"
+                RailGroup.JELLYFIN -> "Jellyfin"
+                RailGroup.END -> return label
+            }
+        return if (Section.entries.count { it.label == label } > 1) "$label · $server" else label
+    }
+
+/**
  * The sections in the sidebar, each with its own pages to go back through, grouped by the server
  * they show: where the phone app has two modes and pages with a server side, each of those is its
  * own entry here.

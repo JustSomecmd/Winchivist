@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,6 +79,7 @@ import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.AudioScreen
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.player.PlayerScreen
+import dev.jdtech.tubedroid.desktop.player.PlayerSession
 import dev.jdtech.tubedroid.desktop.screens.ChannelScreen
 import dev.jdtech.tubedroid.desktop.screens.ChannelsScreen
 import dev.jdtech.tubedroid.desktop.screens.DownloadsScreen
@@ -101,22 +103,33 @@ import dev.jdtech.tubedroid.desktop.ui.ServerSideTheme
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.WINDOW_EDGE
 import dev.jdtech.tubedroid.desktop.ui.WinchivistLogo
+import dev.jdtech.tubedroid.desktop.ui.onMiddleClick
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The window's sections and their history, the player when a video plays, and messages at the
- * bottom. Each section keeps its own pages, so switching sections and back keeps your place. The
- * [audio] player is the app's, which the video player takes over from and hands back to.
+ * One tab of the window: its sections and their history, its player when a video plays, and what
+ * shows over it. Each section keeps its own pages, so switching sections and back keeps your place.
+ * The [audio] player is the app's, which the video player takes over from and hands back to.
  */
-class Shell(private val audio: AudioPlayer? = null) : Navigator {
+class Shell(
+    private val audio: AudioPlayer? = null,
+    /** Where its messages show: the bottom of the window, the same for every tab. */
+    val snackbar: SnackbarHostState = SnackbarHostState(),
+    start: Section = Section.HOME,
+) : Navigator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    var section by mutableStateOf(Section.HOME)
+    /** Tells this tab from the others. */
+    val id: Long = ids.incrementAndGet()
+
+    var section by mutableStateOf(start)
         private set
 
     private val stacks = Section.entries.associateWith { mutableStateListOf(PageEntry(it.root)) }
@@ -135,7 +148,14 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
     var overlay by mutableStateOf<(@Composable () -> Unit)?>(null)
         private set
 
-    val snackbar = SnackbarHostState()
+    /** This tab's video player while it has a video open, for the tab to say what plays. */
+    internal var session by mutableStateOf<PlayerSession?>(null)
+
+    /** Opens another tab beside this one and gives it back. Set by the tabs this one is among. */
+    internal var newTab: (() -> Shell)? = null
+
+    // Until when what's asked for next goes to a new tab, after inNewTab()
+    private var inNewTabUntil = 0L
 
     val current: PageEntry
         get() = stacks.getValue(section).last()
@@ -143,8 +163,35 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
     val canGoBack: Boolean
         get() = stacks.getValue(section).size > 1
 
+    /**
+     * What its tab is called: the video that fills it, or else the page it shows. A section's first
+     * page goes by the section's name, and a page further in by what it says it's called.
+     */
+    val title: String
+        get() {
+            val playing = session?.item?.title
+            if (player != null && !playerMini && playing != null) return playing
+            val stack = stacks.getValue(section)
+            return if (stack.size > 1) stack.last().title ?: section.label else section.tabLabel
+        }
+
+    override fun inNewTab() {
+        if (newTab != null) inNewTabUntil = System.currentTimeMillis() + IN_NEW_TAB_MS
+    }
+
+    /** The new tab that what's asked for now goes to, when [inNewTab] was called just before. */
+    private fun elsewhere(): Shell? {
+        val asked = System.currentTimeMillis() <= inNewTabUntil
+        inNewTabUntil = 0L
+        return if (asked) newTab?.invoke() else null
+    }
+
     /** Goes to a section, or back to its first page when it's already showing. */
     override fun select(target: Section) {
+        elsewhere()?.let {
+            it.select(target)
+            return
+        }
         if (target == section) {
             val stack = stacks.getValue(section)
             while (stack.size > 1) stack.removeAt(stack.lastIndex).dispose()
@@ -154,10 +201,15 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
     }
 
     override fun open(route: Route) {
+        elsewhere()?.let {
+            it.open(route)
+            return
+        }
         stacks.getValue(section).add(PageEntry(route))
     }
 
     override fun back() {
+        inNewTabUntil = 0L
         if (overlay != null) {
             overlay = null
             return
@@ -176,6 +228,10 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
     }
 
     override fun play(request: PlayerRequest) {
+        elsewhere()?.let {
+            it.play(request)
+            return
+        }
         // A video that's asked for plays whole, also when another was in the mini player
         playerMini = false
         // The audio player makes way, and hands its place on when it had the same thing
@@ -183,6 +239,8 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
     }
 
     override fun listen(request: PlayerRequest) {
+        // The audio player is the window's, whichever tab asks
+        inNewTabUntil = 0L
         if (audio == null) {
             playerMini = false
             player = request
@@ -208,6 +266,8 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
     }
 
     override fun overlay(content: @Composable () -> Unit) {
+        // What's over the window is this tab's, and nothing for a new one
+        inNewTabUntil = 0L
         overlay = content
     }
 
@@ -229,125 +289,173 @@ class Shell(private val audio: AudioPlayer? = null) : Navigator {
             snackbar.showSnackbar(text)
         }
     }
+
+    /** Ends the tab: its video closes and its pages' work stops. */
+    fun dispose() {
+        closePlayer()
+        overlay = null
+        stacks.values.forEach { stack -> stack.forEach { it.dispose() } }
+        scope.cancel()
+    }
+
+    private companion object {
+        val ids = AtomicLong()
+
+        // Long enough for a card that looks something up before it opens its video
+        const val IN_NEW_TAB_MS = 4_000L
+    }
 }
 
 /** Whether the page shown has one before it to go back to. */
 val LocalCanGoBack = staticCompositionLocalOf { false }
 
+/**
+ * The tab that shows: its pages, or its video over them. The videos of the other tabs are kept as
+ * they are, out of sight: each plays on in its own player until another starts, so going back to
+ * its tab finds it where it is.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ShellContent(shell: Shell) {
+fun TabsContent(tabs: Tabs) {
+    val shell = tabs.current
     val available = availableSections(shell)
-    LaunchedEffect(available) { shell.keepTo(available) }
-    CompositionLocalProvider(LocalNavigator provides shell) {
-        Box(
-            modifier =
-                Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) { event ->
-                    // The mouse's back button goes back, as in a browser
-                    if (event.button == PointerButton.Back) shell.back()
-                }
-        ) {
-            val request = shell.player
-            val audio = LocalApp.current.audio
-            // Back at the window with something paused in the audio player: another device may
-            // have gone on with it since. The video player does the same for itself
-            OnComingBack(LocalAppWindow.current) {
-                audio.session?.let { if (it.paused) it.catchUp() }
+    LaunchedEffect(available, shell) { shell.keepTo(available) }
+    Box(
+        modifier =
+            Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) { event ->
+                // The mouse's back button goes back, as in a browser
+                if (event.button == PointerButton.Back) tabs.current.back()
             }
-            // What the compute box has to say after a yes to its question, wherever that was given
-            val compute = LocalApp.current.compute
-            LaunchedEffect(compute.notice) {
-                compute.notice?.let {
-                    shell.message(it)
-                    compute.noticeShown()
-                }
+    ) {
+        val request = shell.player
+        val audio = LocalApp.current.audio
+        // Back at the window with something paused in the audio player: another device may
+        // have gone on with it since. The video player does the same for itself
+        OnComingBack(LocalAppWindow.current) { audio.session?.let { if (it.paused) it.catchUp() } }
+        // What the compute box has to say after a yes to its question, wherever that was given
+        val compute = LocalApp.current.compute
+        LaunchedEffect(compute.notice) {
+            compute.notice?.let {
+                tabs.current.message(it)
+                compute.noticeShown()
             }
-            val mini = request != null && shell.playerMini
-            if (request == null || mini) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            Sidebar(shell, available)
-                            Surface(
-                                color = MaterialTheme.colorScheme.background,
-                                modifier = Modifier.weight(1f).fillMaxHeight(),
-                            ) {
-                                val entry = shell.current
-                                AnimatedContent(
-                                    targetState = entry,
-                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                    label = "page",
-                                ) { page ->
-                                    CompositionLocalProvider(
-                                        LocalPageEntry provides page,
-                                        LocalCanGoBack provides (page === entry && shell.canGoBack),
-                                    ) {
-                                        PageContent(page.route)
+        }
+        val mini = request != null && shell.playerMini
+        // The pages of the tab that shows. Another tab's wait as they were, as a section's do
+        if (request == null || mini) {
+            key(shell.id) {
+                CompositionLocalProvider(LocalNavigator provides shell) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Sidebar(shell, available)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.background,
+                                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                                ) {
+                                    val entry = shell.current
+                                    AnimatedContent(
+                                        targetState = entry,
+                                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                                        label = "page",
+                                    ) { page ->
+                                        CompositionLocalProvider(
+                                            LocalPageEntry provides page,
+                                            LocalPageName provides { name -> page.title = name },
+                                            LocalCanGoBack provides
+                                                (page === entry && shell.canGoBack),
+                                        ) {
+                                            PageContent(page.route)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // The compute box asking whether now is a good time, over whatever page
-                        // shows and above the audio player's bar. Not while a video plays, which
-                        // in the mini player has that corner
-                        if (request == null) {
-                            ComputeAskCard(
-                                modifier =
-                                    Modifier.align(Alignment.BottomEnd).padding(Spacings.default)
-                            )
-                        }
-                    }
-                    // While something is loaded in it, the audio player's bar
-                    AudioBar(audio)
-                }
-                if (audio.expanded) AudioScreen(audio)
-            }
-            if (request != null) {
-                // One player for both sizes, so the video plays on as it's made small or whole
-                // again. Another video is another player
-                // A window with its own bar is resized from just inside its edges, where the mouse
-                // doesn't get through a video's picture: the video keeps that far from them
-                val framed =
-                    LocalOwnWindowBar.current &&
-                        LocalWindowState.current.placement == WindowPlacement.Floating
-                key(request) {
-                    Box(
-                        modifier =
-                            if (mini) {
-                                Modifier.align(Alignment.BottomEnd)
-                                    .padding(Spacings.default)
-                                    .shadow(16.dp)
-                                    .background(MaterialTheme.colorScheme.outline)
-                                    .padding(1.dp)
-                            } else if (framed) {
-                                Modifier.fillMaxSize()
-                                    .padding(
-                                        start = WINDOW_EDGE,
-                                        end = WINDOW_EDGE,
-                                        bottom = WINDOW_EDGE,
-                                    )
-                            } else {
-                                Modifier.fillMaxSize()
+                            // The compute box asking whether now is a good time, over whatever
+                            // page shows and above the audio player's bar. Not while a video
+                            // plays, which in the mini player has that corner
+                            if (request == null) {
+                                ComputeAskCard(
+                                    modifier =
+                                        Modifier.align(Alignment.BottomEnd)
+                                            .padding(Spacings.default)
+                                )
                             }
-                    ) {
-                        PlayerScreen(
-                            request = request,
-                            onClose = shell::closePlayer,
-                            mini = mini,
-                            onMini = shell::shrinkPlayer,
-                            onFull = shell::growPlayer,
-                        )
+                        }
+                        // While something is loaded in it, the audio player's bar
+                        AudioBar(audio)
+                    }
+                    if (audio.expanded) AudioScreen(audio)
+                }
+            }
+        }
+        // A window with its own bar is resized from just inside its edges, where the mouse
+        // doesn't get through a video's picture: the video keeps that far from them
+        val framed =
+            LocalOwnWindowBar.current &&
+                LocalWindowState.current.placement == WindowPlacement.Floating
+        // Every tab's video. One player per video, for both its sizes and for as long as its
+        // tab has it, so it plays on as it's made small or whole, and while another tab shows
+        tabs.all.forEach { tab ->
+            // By its tab, whatever its place among them: a tab opened before it leaves it be
+            key(tab.id) {
+                val playing = tab.player
+                if (playing != null) {
+                    key(playing) {
+                        val shown = tab === shell
+                        val small = tab.playerMini
+                        CompositionLocalProvider(LocalNavigator provides tab) {
+                            Box(
+                                modifier =
+                                    if (!shown) {
+                                        // Out of the window's sight, and next to nothing to draw
+                                        Modifier.offset(x = -HIDDEN_VIDEO, y = -HIDDEN_VIDEO)
+                                            .size(1.dp)
+                                    } else if (small) {
+                                        Modifier.align(Alignment.BottomEnd)
+                                            .padding(Spacings.default)
+                                            .shadow(16.dp)
+                                            .background(MaterialTheme.colorScheme.outline)
+                                            .padding(1.dp)
+                                    } else if (framed) {
+                                        Modifier.fillMaxSize()
+                                            .padding(
+                                                start = WINDOW_EDGE,
+                                                end = WINDOW_EDGE,
+                                                bottom = WINDOW_EDGE,
+                                            )
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    }
+                            ) {
+                                PlayerScreen(
+                                    request = playing,
+                                    onClose = tab::closePlayer,
+                                    mini = small,
+                                    onMini = tab::shrinkPlayer,
+                                    onFull = tab::growPlayer,
+                                    shown = shown,
+                                    onSession = { tab.session = it },
+                                )
+                            }
+                        }
                     }
                 }
             }
-            shell.overlay?.let { content -> Box(modifier = Modifier.fillMaxSize()) { content() } }
-            SnackbarHost(
-                hostState = shell.snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
-            )
         }
+        shell.overlay?.let { content ->
+            CompositionLocalProvider(LocalNavigator provides shell) {
+                Box(modifier = Modifier.fillMaxSize()) { content() }
+            }
+        }
+        SnackbarHost(
+            hostState = tabs.snackbar,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+        )
     }
 }
+
+/** How far outside the window a video sits while its tab isn't the one that shows. */
+private val HIDDEN_VIDEO = 64.dp
 
 /**
  * The sections there are to go to: each server's once it's set up, what was saved to this computer
@@ -493,7 +601,8 @@ private fun SidebarGroup(title: String, color: Color, content: @Composable Colum
     }
 }
 
-private val SIDEBAR_WIDTH = 232.dp
+/** How wide the sidebar is, which is where the tabs in the window's bar start. */
+internal val SIDEBAR_WIDTH = 232.dp
 
 @Composable
 private fun SidebarItems(
@@ -511,11 +620,18 @@ private fun SidebarItems(
                 selected = shell.section == section,
                 onClick = { shell.select(section) },
                 inset = inset,
+                onNewTab = {
+                    shell.inNewTab()
+                    shell.select(section)
+                },
             )
         }
 }
 
-/** A line of the sidebar: icon and name, lit in the accent while its section shows. */
+/**
+ * A line of the sidebar: icon and name, lit in the accent while its section shows. With [onNewTab],
+ * the middle mouse button opens it in a new tab.
+ */
 @Composable
 private fun SidebarItem(
     label: String,
@@ -524,6 +640,7 @@ private fun SidebarItem(
     onClick: () -> Unit,
     accent: Boolean = false,
     inset: Dp = 8.dp,
+    onNewTab: (() -> Unit)? = null,
 ) {
     val lit = selected || accent
     Row(
@@ -536,6 +653,7 @@ private fun SidebarItem(
                     if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     else Color.Transparent
                 )
+                .onMiddleClick { onNewTab?.invoke() }
                 .clickable(onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {

@@ -50,6 +50,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -321,6 +322,7 @@ fun ChannelScreen(channelId: String) {
     val navigator = LocalNavigator.current
     val model = rememberPageModel("channel") { scope -> ChannelModel(app.api, scope, channelId) }
     val canGoBack = LocalCanGoBack.current
+    PageName(model.channel?.name)
 
     ServerSideTheme(onServer = model.onServer) {
         Surface(color = MaterialTheme.colorScheme.background) {

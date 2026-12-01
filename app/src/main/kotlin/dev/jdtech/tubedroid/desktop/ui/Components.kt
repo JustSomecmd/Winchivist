@@ -237,6 +237,7 @@ fun VideoRow(
             modifier
                 .fillMaxWidth()
                 .clip(CardShape)
+                .opensTabs(onClick)
                 .clickable(onClick = onClick)
                 .padding(Spacings.extraSmall),
     ) {

@@ -30,6 +30,7 @@ import dev.jdtech.jellyfin.tubearchivist.loadPlaylist
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -117,6 +118,7 @@ fun PlaylistScreen(playlistId: String) {
     val navigator = LocalNavigator.current
     val model = rememberPageModel("playlist") { scope -> PlaylistModel(app.api, scope, playlistId) }
     val canGoBack = LocalCanGoBack.current
+    PageName(model.playlist?.name)
 
     Column(modifier = Modifier.fillMaxSize()) {
         PageBar(title = null, onBack = if (canGoBack) navigator::back else null) {

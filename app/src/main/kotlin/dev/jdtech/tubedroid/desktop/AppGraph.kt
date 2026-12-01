@@ -60,6 +60,13 @@ interface Navigator {
     /** Goes to one of the sidebar's sections. */
     fun select(section: Section)
 
+    /**
+     * Makes what's asked for next, a page, a section or a video, open in a new tab beside this one.
+     * A card says so before its own click when it's clicked with the middle mouse button or with
+     * Ctrl held, and for "Open in new tab" in its menu.
+     */
+    fun inNewTab() {}
+
     /** Shows a short message at the bottom of the window. */
     fun message(text: String)
 

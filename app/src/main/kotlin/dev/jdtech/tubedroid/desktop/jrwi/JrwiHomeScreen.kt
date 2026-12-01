@@ -65,6 +65,7 @@ import dev.jdtech.tubedroid.desktop.ui.SectionRow
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.fullDate
 import dev.jdtech.tubedroid.desktop.ui.listTop
+import dev.jdtech.tubedroid.desktop.ui.opensTabs
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
@@ -494,6 +495,7 @@ private fun JrwiFeedCard(entry: JrwiFeedEntry, showName: String?, onClick: () ->
                 .clip(JrwiShape)
                 .background(JrwiColors.Card)
                 .border(1.dp, JrwiColors.Line, JrwiShape)
+                .opensTabs(onClick)
                 .clickable(onClick = onClick)
     ) {
         JrwiFeedMedia(post = post, onPicture = ::show)

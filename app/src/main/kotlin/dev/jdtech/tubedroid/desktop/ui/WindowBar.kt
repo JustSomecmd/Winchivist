@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +34,7 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.window.WindowPlacement
@@ -76,6 +78,10 @@ val WINDOW_EDGE = 6.dp
  * maximizes it or makes it a window again. Pulled while maximized, it comes off the top as a window
  * under the mouse, and let go at the very top of a screen it's maximized. Without a [window], as in
  * the page renders, it's only drawn.
+ *
+ * With [tabs], the window's tabs are in it, as in a browser's bar: from [tabsFrom] on, which is
+ * where the pages start under it. The bar is pulled by whatever of it the tabs leave free, and some
+ * of it always is.
  */
 @Composable
 fun WindowBar(
@@ -83,6 +89,8 @@ fun WindowBar(
     window: ComposeWindow?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    tabsFrom: Dp = 0.dp,
+    tabs: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val maximized = state.placement == WindowPlacement.Maximized
     val pull = remember(window, state) { window?.let { WindowPull(it, state) } }
@@ -94,30 +102,44 @@ fun WindowBar(
                 .height(WINDOW_BAR_HEIGHT)
                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier =
-                Modifier.weight(1f)
-                    .fillMaxHeight()
-                    .pointerInput(window, state) {
-                        detectTapGestures(onDoubleTap = { OwnFrame.toggleMaximized(window, state) })
-                    }
-                    .pointerInput(pull) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            if (currentEvent.buttons.isPrimaryPressed) pull?.press()
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            // The bar itself, which the window is pulled by
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                    Modifier.matchParentSize()
+                        .pointerInput(window, state) {
+                            detectTapGestures(
+                                onDoubleTap = { OwnFrame.toggleMaximized(window, state) }
+                            )
                         }
-                    }
-                    .padding(start = 14.dp),
-        ) {
-            WinchivistLogo(modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Winchivist",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+                        .pointerInput(pull) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                if (currentEvent.buttons.isPrimaryPressed) pull?.press()
+                            }
+                        }
+                        .padding(start = 14.dp),
+            ) {
+                WinchivistLogo(modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Winchivist",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            // The tabs lie over it and aren't part of it, so a click on a tab is the tab's alone,
+            // and the mouse gets to the bar wherever there's no tab
+            if (tabs != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier.fillMaxHeight().padding(start = tabsFrom, end = BAR_KEPT_FREE),
+                    content = tabs,
+                )
+            }
         }
         WindowButton(icon = "ic_window_minimize", label = "Minimize") { state.isMinimized = true }
         WindowButton(
@@ -129,6 +151,9 @@ fun WindowBar(
         WindowButton(icon = "ic_x", label = "Close", closes = true, onClick = onClose)
     }
 }
+
+/** How much of the bar the tabs leave for pulling the window by, however many there are. */
+private val BAR_KEPT_FREE = 48.dp
 
 /** One of the bar's three buttons, as wide as Windows' own. Close turns red under the mouse. */
 @OptIn(ExperimentalComposeUiApi::class)

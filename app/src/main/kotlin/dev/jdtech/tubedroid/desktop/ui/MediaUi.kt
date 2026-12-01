@@ -47,12 +47,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import kotlinx.coroutines.launch
 
@@ -96,13 +103,24 @@ fun MediaCard(
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    ContextMenuArea(items = { actions.map { ContextMenuItem(it.label, it.onClick) } }) {
+    val navigator = LocalNavigator.current
+    ContextMenuArea(
+        items = {
+            val inNewTab =
+                ContextMenuItem("Open in new tab") {
+                    navigator.inNewTab()
+                    onClick()
+                }
+            listOf(inNewTab) + actions.map { ContextMenuItem(it.label, it.onClick) }
+        }
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier =
                 modifier
                     .hoverable(hover)
                     .pointerHoverIcon(PointerIcon.Hand)
+                    .opensTabs(onClick)
                     .clickable(onClick = onClick),
         ) {
             Box(
@@ -167,6 +185,40 @@ fun MediaCard(
                 )
             }
             Spacer(Modifier.height(Spacings.small))
+        }
+    }
+}
+
+/**
+ * Tells of the middle mouse button going down on something, and keeps that press to itself, so
+ * nothing inside it takes it for a click.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.onMiddleClick(onMiddleClick: () -> Unit): Modifier =
+    onPointerEvent(PointerEventType.Press, pass = PointerEventPass.Initial) { event ->
+        if (event.button == PointerButton.Tertiary) {
+            event.changes.forEach { it.consume() }
+            onMiddleClick()
+        }
+    }
+
+/**
+ * For something whose click opens a page or a video: the middle mouse button opens it in a new tab,
+ * and so does a click with Ctrl held, as with a link in a browser. It goes beside the thing's own
+ * clickable, and is given the same [onClick].
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun Modifier.opensTabs(onClick: () -> Unit): Modifier {
+    val navigator = LocalNavigator.current
+    return onPointerEvent(PointerEventType.Press, pass = PointerEventPass.Initial) { event ->
+        if (event.button == PointerButton.Tertiary) {
+            event.changes.forEach { it.consume() }
+            navigator.inNewTab()
+            onClick()
+        } else if (event.button == PointerButton.Primary && event.keyboardModifiers.isCtrlPressed) {
+            // The click this press becomes opens it there
+            navigator.inNewTab()
         }
     }
 }
@@ -242,8 +294,9 @@ private const val DISABLED_ALPHA = 0.3f
 /** A tooltip with [text] when the mouse rests on [content]. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Tooltip(text: String, content: @Composable () -> Unit) {
+fun Tooltip(text: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     TooltipArea(
+        modifier = modifier,
         tooltip = {
             Surface(
                 shape = MaterialTheme.shapes.small,
@@ -380,6 +433,8 @@ fun PageBar(
                 )
                 .padding(horizontal = Spacings.medium)
     ) {
+        // What the page's tab is called, where the page has no better name for itself
+        PageName(title)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.align(Alignment.CenterStart),

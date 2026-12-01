@@ -57,6 +57,7 @@ import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Navigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -354,6 +355,7 @@ fun JrwiItemScreen(postId: Long) {
     val model = rememberPageModel("jrwi-item") { scope -> JrwiItemModel(app, postId, scope) }
     LaunchedEffect(Unit) { model.onShown() }
     val item = model.item
+    PageName(item?.title)
     JrwiTheme {
         JrwiPage {
             Column(modifier = Modifier.fillMaxSize()) {

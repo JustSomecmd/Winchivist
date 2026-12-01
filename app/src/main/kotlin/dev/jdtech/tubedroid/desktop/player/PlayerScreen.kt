@@ -377,6 +377,8 @@ internal class PlayerSession(
             pausedAt = null
             playedAgainAfter(System.currentTimeMillis() - since)
         }
+        // About to play: whatever else plays is paused first, rather than a moment later
+        if (paused && player != null) playsAlone.plays(this)
         player?.command("cycle", "pause")
     }
 
@@ -647,6 +649,8 @@ internal class PlayerSession(
         player.set("force-media-title", item.title)
         // mpv pauses at the end of what it played last, and would stay paused for this one
         player.set("pause", "no")
+        // One thing plays at a time: a video in another tab or the audio player is paused
+        playsAlone.plays(this)
         // A player that played something else before can still be looping that
         applyLoop()
         // One header as it is, commas and all, rather than a list split at the commas
@@ -747,6 +751,8 @@ internal class PlayerSession(
         }
         val pausedBefore = paused
         paused = player.getFlag("pause")
+        // However it came to play, such as with a key of mpv's own: the others are paused
+        if (!paused) playsAlone.plays(this)
         muted = player.getFlag("mute")
         // Set from elsewhere too, such as with mpv's own keys; not while a sleep timer fades it
         player.getDouble("volume")?.let {
@@ -892,6 +898,7 @@ internal class PlayerSession(
     fun release() {
         val player = player ?: return
         this.player = null
+        playsAlone.gone(this)
         // Where mpv is, or where it last was when it has stopped already
         val last = player.getDouble("time-pos") ?: position.takeIf { !loading && it > 0 }
         val current = item
@@ -955,14 +962,20 @@ internal class PlayerSession(
  * With [mini] it is the mini player: the video alone in a small box with a few controls, for a
  * corner of the window while its pages are used. It's the same player made small, so the video
  * plays on through the change; [onMini] and [onFull] ask for one and the other.
+ *
+ * Without [shown] it's the player of a tab that isn't the one showing: it's kept as it is, and
+ * plays on if it was playing, with its controls and its keys put away until its tab shows again.
+ * [onSession] is told what plays in it, for its tab to say so.
  */
 @Composable
-fun PlayerScreen(
+internal fun PlayerScreen(
     request: PlayerRequest,
     onClose: () -> Unit,
     mini: Boolean = false,
     onMini: () -> Unit = {},
     onFull: () -> Unit = {},
+    shown: Boolean = true,
+    onSession: (PlayerSession?) -> Unit = {},
 ) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
@@ -974,6 +987,12 @@ fun PlayerScreen(
     val close by rememberUpdatedState(onClose)
     val small by rememberUpdatedState(mini)
     val grow by rememberUpdatedState(onFull)
+    val inSight by rememberUpdatedState(shown)
+    val tell by rememberUpdatedState(onSession)
+    DisposableEffect(session) {
+        tell(session)
+        onDispose { tell(null) }
+    }
     val lib = remember { MpvLoader.load() }
     var placementBefore by remember { mutableStateOf(windowState.placement) }
 
@@ -1012,20 +1031,30 @@ fun PlayerScreen(
             delay(250)
         }
     }
-    DisposableEffect(Unit) { onDispose { setFullscreen(false) } }
+    // Closed in a tab that doesn't show, it leaves the screen to the video that has it
+    DisposableEffect(Unit) { onDispose { if (inSight || session.fullscreen) setFullscreen(false) } }
+    LaunchedEffect(session, shown) {
+        if (shown) {
+            // Back at its tab with the video paused: as when coming back to the window
+            if (session.paused) session.catchUp()
+        } else if (session.fullscreen) {
+            // Full screen is for the video that's looked at
+            session.player?.set("fullscreen", "no")
+        }
+    }
 
     // Back at the window with the video paused: another device may have gone on with it since.
     // While it plays, the newest place is this player's own
     OnComingBack(appWindow) { if (session.paused) session.catchUp() }
     // Where it went is said over the video; around the mini player the window's own line shows
     val notice = session.notice
-    LaunchedEffect(notice) { if (notice != null && small) navigator.message(notice) }
+    LaunchedEffect(notice) { if (notice != null && small && inSight) navigator.message(notice) }
 
     // Keys work wherever the focus is in the window. mpv's own keys don't reach it when it draws
     // inside Winchivist, and a button that had the focus can be gone, such as in full screen. Not
     // for the mini player: the keys are then the pages', for typing in a search box, say
-    DisposableEffect(session, mini) {
-        if (mini) return@DisposableEffect onDispose {}
+    DisposableEffect(session, mini, shown) {
+        if (mini || !shown) return@DisposableEffect onDispose {}
         val keys = KeyEventDispatcher { event ->
             event.id == KeyEvent.KEY_PRESSED &&
                 !event.isAltDown &&
@@ -1103,7 +1132,7 @@ fun PlayerScreen(
                 }
                 transcript()
             }
-            OverlayWindow(owner = appWindow!!, bounds = videoBounds) {
+            OverlayWindow(owner = appWindow!!, bounds = videoBounds, shown = shown) {
                 CompositionLocalProvider(LocalApp provides app) {
                     TubedroidTheme(accent = app.settings.accent) {
                         if (mini) MiniOsd(session = session, actions = actions)
@@ -1315,10 +1344,15 @@ private fun MpvVideo(
 /**
  * A see-through window of its own, kept exactly over [bounds] of [owner]'s content: it moves and
  * resizes with it, stays above it, and never takes the keyboard from it. Only what's drawn in it
- * shows; mpv's picture shows through the rest.
+ * shows; mpv's picture shows through the rest. Without [shown] it's put away, as it is.
  */
 @Composable
-private fun OverlayWindow(owner: Window, bounds: Rect?, content: @Composable () -> Unit) {
+private fun OverlayWindow(
+    owner: Window,
+    bounds: Rect?,
+    shown: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val density = LocalDensity.current.density
     val latest = rememberUpdatedState(content)
     var moves by remember { mutableIntStateOf(0) }
@@ -1348,7 +1382,11 @@ private fun OverlayWindow(owner: Window, bounds: Rect?, content: @Composable () 
             dialog.dispose()
         }
     }
-    LaunchedEffect(dialog, bounds, moves) {
+    LaunchedEffect(dialog, bounds, moves, shown) {
+        if (!shown) {
+            if (dialog.isVisible) dialog.isVisible = false
+            return@LaunchedEffect
+        }
         val area = bounds ?: return@LaunchedEffect
         val origin =
             try {

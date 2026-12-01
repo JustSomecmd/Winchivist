@@ -52,6 +52,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiPostFile
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.HEADER_HEIGHT
@@ -61,6 +62,7 @@ import dev.jdtech.tubedroid.desktop.ui.Tooltip
 import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import dev.jdtech.tubedroid.desktop.ui.formatSize
 import dev.jdtech.tubedroid.desktop.ui.fullDate
+import dev.jdtech.tubedroid.desktop.ui.opensTabs
 import dev.jdtech.tubedroid.desktop.ui.pictureFrom
 import java.io.IOException
 import java.time.LocalDate
@@ -138,6 +140,8 @@ fun JrwiBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val navigator = LocalNavigator.current
+    // What the page's tab is called, where the page has no better name for itself
+    PageName(title)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
@@ -378,6 +382,7 @@ fun JrwiItemCard(
                 .hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .clip(JrwiShape)
+                .opensTabs(onClick)
                 .clickable(onClick = onClick)
     ) {
         JrwiThumbnail(
