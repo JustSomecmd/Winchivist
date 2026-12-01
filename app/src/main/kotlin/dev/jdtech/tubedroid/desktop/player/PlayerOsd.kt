@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -103,7 +104,7 @@ import kotlinx.coroutines.delay
  * mouse moves or one of the player's keys is used, and fade a while after the last of either,
  * playing or paused, wherever the mouse lies. The mouse's pointer goes with them. Clicking the
  * picture pauses; double-clicking switches full screen. Skip and up next sit at the bottom right on
- * their own.
+ * their own, and what a SponsorBlock segment has to say at the bottom left.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -218,14 +219,22 @@ internal fun PlayerOsd(session: PlayerSession, actions: PlayerActions) {
             )
         }
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier.align(Alignment.BottomEnd),
-        ) {
-            OsdExtras(
-                session = session,
-                modifier = Modifier.padding(end = Spacings.default, bottom = Spacings.medium),
-            )
+        Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            // Over the controls, and in the corners when those have faded
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .padding(
+                            start = Spacings.default,
+                            end = Spacings.default,
+                            bottom = Spacings.medium,
+                        ),
+            ) {
+                SegmentNotePill(session.segmentNote)
+                Spacer(Modifier.weight(1f))
+                OsdExtras(session = session)
+            }
             AnimatedVisibility(visible = shown, enter = fadeIn(), exit = fadeOut()) {
                 OsdBottom(
                     session = session,
@@ -279,6 +288,35 @@ internal fun OsdNotice(text: String?, modifier: Modifier = Modifier) {
                 .background(SHADE.copy(alpha = 0.8f))
                 .padding(horizontal = 16.dp, vertical = 8.dp),
     )
+}
+
+/**
+ * What a SponsorBlock segment has to say, small, for the bottom left of the video: white on dark
+ * with a thin white line around it, as the phone app's skip button, which is all the phone shows at
+ * a segment. Before, mpv wrote it in large letters at the top left of the picture.
+ */
+@Composable
+internal fun SegmentNotePill(note: SegmentNote?, modifier: Modifier = Modifier) {
+    if (note == null) return
+    val shape = RoundedCornerShape(50)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier =
+            modifier
+                .clip(shape)
+                .background(SHADE.copy(alpha = 0.8f))
+                .border(1.dp, Color.White.copy(alpha = 0.55f), shape)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        AppIcon(
+            name = "ic_skip_forward",
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(text = note.text, style = MaterialTheme.typography.labelMedium, color = Color.White)
+    }
 }
 
 /**
@@ -340,6 +378,14 @@ internal fun MiniOsd(session: PlayerSession, actions: PlayerActions) {
             CircularProgressIndicator(
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center).size(32.dp),
+            )
+        }
+        // A segment skipped by itself is said here too, where the title is while the controls
+        // show. How to skip one isn't: the keys are the pages' around the mini player
+        if (!shown) {
+            SegmentNotePill(
+                note = session.segmentNote?.takeIf { it.skipped },
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
             )
         }
         AnimatedVisibility(visible = shown, enter = fadeIn(), exit = fadeOut()) {

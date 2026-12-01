@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -90,6 +91,12 @@ internal data class SkipSegment(
     /** Skipped without asking, rather than with a button. */
     val auto: Boolean = false,
 )
+
+/**
+ * What the player says for a moment at a SponsorBlock segment, small at the bottom left of the
+ * video: that it [skipped] the segment by itself, or else how to skip it.
+ */
+internal data class SegmentNote(val text: String, val skipped: Boolean)
 
 /** For saving progress after the player has gone, such as when it closes. */
 private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -597,6 +604,41 @@ internal class PlayerSession(
     var segment by mutableStateOf<SkipSegment?>(null)
         private set
 
+    /** Said at a segment for a few seconds, in Winchivist's own controls and not in mpv's text. */
+    var segmentNote by mutableStateOf<SegmentNote?>(null)
+        private set
+
+    private var segmentNoteEnds: Job? = null
+
+    private fun say(note: SegmentNote, forMs: Long) {
+        segmentNoteEnds?.cancel()
+        segmentNote = note
+        segmentNoteEnds = scope.launch {
+            delay(forMs)
+            if (segmentNote == note) segmentNote = null
+        }
+    }
+
+    // How to skip a segment is nothing to say once it's skipped or over
+    private fun unsayHowToSkip() {
+        if (segmentNote?.skipped == false) segmentNote = null
+    }
+
+    /** Shows the controls as at a segment, or just after one was skipped, for the page renders. */
+    internal fun showSegmentForPreview(category: String, skipped: Boolean) {
+        segmentNoteEnds?.cancel()
+        segment = if (skipped) null else SkipSegment(position, position + 60, category)
+        segmentNote = segmentNoteOf(category, skipped)
+    }
+
+    private fun segmentNoteOf(category: String, skipped: Boolean) =
+        SegmentNote(
+            text =
+                if (skipped) "Skipped: ${categoryName(category)}"
+                else "${categoryName(category)}: press Enter to skip",
+            skipped = skipped,
+        )
+
     var ended by mutableStateOf(false)
         private set
 
@@ -627,6 +669,7 @@ internal class PlayerSession(
         started = item.id
         skippedSegment = null
         segment = null
+        segmentNote = null
         ended = false
         upNext = null
         upNextPicture = null
@@ -809,6 +852,7 @@ internal class PlayerSession(
         val segments = item?.segments.orEmpty()
         val current = segments.firstOrNull { position >= it.start && position < it.end - 0.5 }
         if (current == null) {
+            if (segment != null) unsayHowToSkip()
             segment = null
             return
         }
@@ -816,16 +860,12 @@ internal class PlayerSession(
         if (current.auto) {
             skippedSegment = current
             skip(current)
-            player.command("show-text", "Skipped: ${categoryName(current.category)}", "2000")
+            say(segmentNoteOf(current.category, skipped = true), SKIPPED_NOTE_MS)
         } else if (segment != current) {
             segment = current
             // So it can be skipped from the keyboard, also in full screen
             player.command("keybind", "ENTER", "seek ${current.end} absolute")
-            player.command(
-                "show-text",
-                "${categoryName(current.category)}: press Enter to skip",
-                "4000",
-            )
+            say(segmentNoteOf(current.category, skipped = false), HOW_TO_SKIP_NOTE_MS)
         }
     }
 
@@ -833,6 +873,7 @@ internal class PlayerSession(
         val skipping = target ?: return
         skippedSegment = skipping
         segment = null
+        unsayHowToSkip()
         player?.command("seek", skipping.end.toString(), "absolute")
         player?.command("keybind", "ENTER", "ignore")
     }
@@ -935,6 +976,10 @@ internal class PlayerSession(
         private const val CATCH_UP_WAIT_MS = 4_000L
         private const val CATCH_UP_NEAR_SECONDS = 2.0
         private const val NOTICE_MS = 6_000L
+
+        // How long a segment's note stays: that it was skipped, and how to skip it
+        private const val SKIPPED_NOTE_MS = 3_000L
+        private const val HOW_TO_SKIP_NOTE_MS = 4_000L
 
         fun categoryName(category: String): String =
             when (category) {
@@ -1280,7 +1325,16 @@ private fun PlayerWithBars(
         } else {
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.background(bars)) {
                 OsdNotice(session.notice, modifier = Modifier.padding(top = 8.dp, end = 20.dp))
-                OsdExtras(session = session, modifier = Modifier.padding(top = 8.dp, end = 20.dp))
+                // A segment's note at the left, as over the video, and skipping it at the right
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    modifier =
+                        Modifier.fillMaxWidth().padding(top = 8.dp, start = 20.dp, end = 20.dp),
+                ) {
+                    SegmentNotePill(session.segmentNote)
+                    Spacer(Modifier.weight(1f))
+                    OsdExtras(session = session)
+                }
                 OsdBottom(
                     session = session,
                     onMenu = {},

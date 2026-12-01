@@ -16,8 +16,13 @@ desktop app uses.
   SponsorBlock segments and Jellyfin's intros and credits, and Jellyfin's preview pictures on the seek bar.
   They fade, with the mouse pointer, three seconds after the mouse last moved or one of the player's keys was used
 - The seek bar says what's under the mouse, and under the knob while it's dragged: the time and the chapter's name
+- A SponsorBlock segment is said in a small note at the bottom left of the video: that it was skipped, or that Enter
+  skips it
 - Its own bar along the top of the window, in the app's colours, in place of Windows' white one. Settings can bring
   Windows' own back
+- Tabs in that bar, as a browser's: each has its own pages and its own video. `+` or Ctrl+T opens one, the middle
+  mouse button or Ctrl+click on a card opens it in a new one, Ctrl+W closes one and Ctrl+Tab goes through them.
+  A video goes on playing while another tab shows, and starting something else pauses it: one thing plays at a time
 - A mini player: the video in a small box in a corner of the window while you use the pages, and whole again with a
   click. A video can loop, and the volume stays where you left it for whatever plays next
 - Coming back to the window with something paused, the player asks the server whether another device went on with it

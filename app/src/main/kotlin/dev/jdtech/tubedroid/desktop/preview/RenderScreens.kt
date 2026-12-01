@@ -484,6 +484,12 @@ private fun render(args: Array<String>) {
         // One of the player's keys brings them back
         osdSession.onKey(KeyEvent.VK_C, onClose = {})
         osdShot(osdScene, "player-osd-key", turns = 4, mouse = restingAt)
+        // At a SponsorBlock segment: what it says small at the bottom left, and the button
+        osdSession.showSegmentForPreview("sponsor", skipped = false)
+        osdShot(osdScene, "player-osd-segment", turns = 3, mouse = restingAt)
+        // Skipped by itself, once the controls have faded: in the corner
+        osdSession.showSegmentForPreview("sponsor", skipped = true)
+        osdShot(osdScene, "player-osd-skipped", turns = 20, mouse = restingAt)
         osdScene.close()
 
         // A JRWI episode's video: the show under its title in the archive's purple, as its bars
