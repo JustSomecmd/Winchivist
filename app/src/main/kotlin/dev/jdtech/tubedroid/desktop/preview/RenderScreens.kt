@@ -112,6 +112,16 @@ import org.jetbrains.skia.EncodedImageFormat
  * on GitHub runs it so the layout can be looked at without Windows.
  */
 fun main(args: Array<String>) {
+    try {
+        render(args)
+    } catch (e: Throwable) {
+        // Said and ended here: the servers' threads would keep a failed build waiting for hours
+        e.printStackTrace()
+        exitProcess(1)
+    }
+}
+
+private fun render(args: Array<String>) {
     System.setProperty(MpvLoader.NO_MPV_PROPERTY, "true")
     val output = File(args.firstOrNull() ?: "build/screens").also { it.mkdirs() }
     val server = SampleServer()

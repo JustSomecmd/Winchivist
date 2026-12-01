@@ -16,18 +16,20 @@ import java.awt.event.KeyEvent
  */
 internal fun checkTabs() {
     val tabs = Tabs()
+    // As a plain list: the tabs' own list is only equal to itself
+    fun order() = tabs.all.toList()
     val first = tabs.current
     expect(tabs.all.size == 1 && first.section == Section.HOME) { "it starts with one tab on Home" }
     expect(first.title == "Home · TubeArchivist") {
         "a tab on Home says whose Home, and it says \"${first.title}\""
     }
     tabs.close()
-    expect(tabs.all == listOf(first)) { "the only tab stays when it's closed" }
+    expect(order() == listOf(first)) { "the only tab stays when it's closed" }
 
     // A new tab stands beside the one that shows, on the same section, and shows
     first.select(Section.CHANNELS)
     val second = tabs.add()
-    expect(tabs.all == listOf(first, second) && tabs.current === second) {
+    expect(order() == listOf(first, second) && tabs.current === second) {
         "a new tab comes beside the one that shows, and shows"
     }
     expect(second.section == Section.CHANNELS && second.title == Section.CHANNELS.tabLabel) {
@@ -39,7 +41,7 @@ internal fun checkTabs() {
     first.inNewTab()
     first.open(Route.Video("abc"))
     val third = tabs.current
-    expect(tabs.all == listOf(first, third, second)) {
+    expect(order() == listOf(first, third, second)) {
         "a page for a new tab opens beside the tab that asked"
     }
     expect(third.canGoBack && !first.canGoBack && third.section == Section.CHANNELS) {
@@ -58,7 +60,7 @@ internal fun checkTabs() {
     first.inNewTab()
     first.play(PlayerRequest.Ta(videoId = "abc"))
     val fourth = tabs.current
-    expect(tabs.all == listOf(first, fourth, third, second)) {
+    expect(order() == listOf(first, fourth, third, second)) {
         "a video for a new tab opens beside the tab that asked"
     }
     expect(fourth.player != null && first.player == null) { "the video is in the new tab alone" }
@@ -87,16 +89,16 @@ internal fun checkTabs() {
     expect(!tabs.onCtrlKey(KeyEvent.VK_A, shift = false)) { "Ctrl+A isn't the tabs' key" }
     tabs.onCtrlKey(KeyEvent.VK_T, shift = false)
     val fifth = tabs.current
-    expect(tabs.all == listOf(first, fourth, third, fifth, second)) { "Ctrl+T opens a tab" }
+    expect(order() == listOf(first, fourth, third, fifth, second)) { "Ctrl+T opens a tab" }
     tabs.onCtrlKey(KeyEvent.VK_W, shift = false)
-    expect(tabs.all == listOf(first, fourth, third, second) && tabs.current === second) {
+    expect(order() == listOf(first, fourth, third, second) && tabs.current === second) {
         "Ctrl+W closes the tab that shows, and the one at its right shows"
     }
     tabs.close()
     expect(tabs.current === third) { "closing the last tab shows the one at its left" }
     // Closed from the bar while another shows: its video goes with it, and what shows stays
     tabs.close(fourth)
-    expect(tabs.all == listOf(first, third) && tabs.current === third && fourth.player == null) {
+    expect(order() == listOf(first, third) && tabs.current === third && fourth.player == null) {
         "a tab closed from the bar takes its video along and leaves the tab that shows"
     }
 
