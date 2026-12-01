@@ -154,6 +154,7 @@ private fun render(args: Array<String>) {
         checkOfflineUse()
         checkRowsGoToTheirStart(graph)
         checkTabs()
+        checkThroughShow(graph)
         val shell = Shell(graph.audio)
         val tabs = Tabs(graph.audio, first = shell)
         val scene =
@@ -278,6 +279,16 @@ private fun render(args: Array<String>) {
         capture("audio-player")
         graph.audio.session?.toggleTranscript()
         capture("audio-transcript")
+        graph.audio.close()
+        // In an episode's last seconds: what's up next, on the bar and as a card in the player
+        graph.audio.showForPreview(
+            PlayerRequest.Jrwi(SampleArchive.episodes[1].id, audio = true),
+            position = 11_383.0,
+            duration = 11_395.0,
+        )
+        capture("audio-bar-up-next")
+        graph.audio.expanded = true
+        capture("audio-up-next")
         graph.audio.close()
         // A playlist's sound: the bar with its playlist button, then the player with the list
         graph.audio.showForPreview(
@@ -892,7 +903,8 @@ private class SampleServer {
                 if (path.startsWith("/cache/")) {
                     "image/png" to picture(path)
                 } else {
-                    "application/json" to (answer(path) ?: "{}").toByteArray()
+                    val query = exchange.requestURI.rawQuery.orEmpty()
+                    "application/json" to (answer(path, query) ?: "{}").toByteArray()
                 }
             exchange.responseHeaders.add("Content-Type", type)
             exchange.sendResponseHeaders(200, body.size.toLong())
@@ -912,13 +924,16 @@ private class SampleServer {
     private fun <T> list(serializer: KSerializer<T>, items: List<T>): String =
         json.encodeToString(ListSerializer(serializer), items)
 
-    private fun answer(path: String): String? {
+    private fun answer(path: String, query: String): String? {
         val parts = path.trim('/').split('/')
         if (parts.firstOrNull() != "api") return null
         return when (parts.getOrNull(1)) {
             "ping" -> json.encodeToString(TaPing.serializer(), TaPing("pong", "v0.5.8"))
             "video" ->
                 when {
+                    // Three left to watch, for the tally on Watch Later's tile
+                    parts.size == 2 && "watch=unwatched" in query ->
+                        page(TaVideo.serializer(), SampleData.videos.take(3))
                     parts.size == 2 -> page(TaVideo.serializer(), SampleData.videos)
                     parts.getOrNull(3) == "comment" ->
                         list(TaComment.serializer(), SampleData.comments)

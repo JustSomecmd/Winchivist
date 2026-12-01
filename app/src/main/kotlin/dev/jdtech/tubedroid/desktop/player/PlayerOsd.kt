@@ -775,48 +775,56 @@ internal fun OsdExtras(session: PlayerSession, modifier: Modifier = Modifier) {
                 )
             }
         }
-        if (session.showUpNext) {
-            val next = session.upNext.orEmpty()
-            val seconds = (session.duration - session.position).toInt().coerceAtLeast(0)
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
-                modifier = Modifier.widthIn(max = 460.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
-                    modifier = Modifier.padding(Spacings.medium),
-                ) {
-                    session.upNextPicture?.let { picture ->
-                        AsyncImage(
-                            model = pictureFrom(picture),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier =
-                                Modifier.width(144.dp)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(SHADE),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        Text(
-                            text = "Up next in $seconds s",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = barColor(session),
-                        )
-                        Text(
-                            text = next,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 4.dp, bottom = Spacings.small),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(Spacings.small)) {
-                            Button(onClick = session::playNext) { Text("Play now") }
-                            TextButton(onClick = session::cancelUpNext) { Text("Cancel") }
-                        }
-                    }
+        UpNextCard(session = session, accent = barColor(session))
+    }
+}
+
+/**
+ * In something's last seconds, what plays next by itself: its picture, how long until then, Play
+ * now and Cancel. Nothing while nothing is about to. Over a video and in the audio player alike.
+ */
+@Composable
+internal fun UpNextCard(session: PlayerSession, accent: Color, modifier: Modifier = Modifier) {
+    if (!session.showUpNext) return
+    val next = session.upNext.orEmpty()
+    val seconds = (session.duration - session.position).toInt().coerceAtLeast(0)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+        modifier = modifier.widthIn(max = 460.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
+            modifier = Modifier.padding(Spacings.medium),
+        ) {
+            session.upNextPicture?.let { picture ->
+                AsyncImage(
+                    model = pictureFrom(picture),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier.width(144.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(SHADE),
+                )
+            }
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(
+                    text = "Up next in $seconds s",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accent,
+                )
+                Text(
+                    text = next,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp, bottom = Spacings.small),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacings.small)) {
+                    Button(onClick = session::playNext) { Text("Play now") }
+                    TextButton(onClick = session::cancelUpNext) { Text("Cancel") }
                 }
             }
         }

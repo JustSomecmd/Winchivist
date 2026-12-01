@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -153,8 +154,16 @@ fun AudioBar(audio: AudioPlayer, modifier: Modifier = Modifier) {
                             overflow = TextOverflow.Ellipsis,
                         )
                         val error = session.error
+                        // In its last seconds, what plays next by itself, in the show's place
+                        val soon =
+                            session.upNext
+                                ?.takeIf { session.showUpNext }
+                                ?.let { next ->
+                                    val left = (session.duration - session.position).toInt()
+                                    "Up next in ${left.coerceAtLeast(0)} s: $next"
+                                }
                         Text(
-                            text = error ?: item?.subtitle.orEmpty(),
+                            text = error ?: soon ?: item?.subtitle.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             // The channel or show in the accent of what plays, as over a video
                             color =
@@ -186,6 +195,10 @@ fun AudioBar(audio: AudioPlayer, modifier: Modifier = Modifier) {
                         label = "Next: $next",
                         onClick = session::playNext,
                     )
+                }
+                // While it says what's up next: to stop at this one's end
+                if (session.showUpNext) {
+                    TextButton(onClick = session::cancelUpNext) { Text("Cancel", color = look.bar) }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -352,6 +365,12 @@ fun AudioScreen(audio: AudioPlayer) {
                             }
                         }
                     }
+                    // In its last seconds, what plays next, with Play now and Cancel, as a video's
+                    UpNextCard(
+                        session = session,
+                        accent = look.bar,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(Spacings.default),
+                    )
                 }
             }
         }

@@ -278,8 +278,117 @@ internal class JrwiLinkedSource(
  * connected, an episode of its that plays from TubeArchivist or Jellyfin keeps its place in the
  * archive too, and brings its transcript.
  */
-internal fun playbackSource(app: AppGraph, request: PlayerRequest): PlaybackSource =
-    FromThisPc(serverSource(app, request), app)
+internal fun playbackSource(app: AppGraph, request: PlayerRequest): PlaybackSource {
+    val source = FromThisPc(serverSource(app, request), app)
+    return if (app.settings.isJrwiConfigured) ThroughShow(source, app) else source
+}
+
+/**
+ * Goes through a JRWI show. After the video of one of the archive's episodes, what plays next is
+ * the show's next episode, as the show's page lists them: the item after it in its own tab, so in
+ * Episodes by season and number, across seasons. That's in place of what [start] would go on to,
+ * which is the next file of Jellyfin's season, or nothing for a video straight from the archive.
+ * The Up next card and Autoplay then go through the show as they do through a playlist.
+ *
+ * The next episode plays from wherever its own page would play it (TubeArchivist, Jellyfin or the
+ * archive itself, and this PC's copy first), from where the archive has it. So each thing played is
+ * reported to the source it came from.
+ *
+ * Left as they were: a playlist, whose own order comes first; an episode's audio, which goes
+ * through the show by itself; and anything that isn't the archive's. It stops at the show's end and
+ * before an item without a video, as the audio stops before one without audio.
+ */
+private class ThroughShow(private val start: PlaybackSource, private val app: AppGraph) :
+    PlaybackSource by start {
+    // Where each thing played came from. The next episode can be another server's
+    private val owners = ConcurrentHashMap<String, PlaybackSource>()
+
+    // Where what plays now came from
+    @Volatile private var playing: PlaybackSource = start
+
+    // What follows an episode, looked up once: the episode's ID, the next one, and how it plays
+    private class Following(val after: Long, val item: JrwiItem?, val request: PlayerRequest?)
+
+    @Volatile private var following: Following? = null
+
+    private fun of(item: PlayItem): PlaybackSource = owners[item.id] ?: start
+
+    private fun PlayItem.from(source: PlaybackSource): PlayItem {
+        owners[id] = source
+        playing = source
+        return this
+    }
+
+    /** The archive's episode whose video [current] is, when the show says what follows it. */
+    private fun episode(current: PlayItem): JrwiItem? =
+        current.jrwi?.takeIf { !current.jrwiAudio && !start.isPlaylist }
+
+    private suspend fun after(episode: JrwiItem): Following {
+        following?.let { if (it.after == episode.id) return it }
+        val next = app.jrwi.nextToSee(episode)
+        val request =
+            next?.takeIf { it.video != null && !it.locked }?.let { app.jrwi.videoRequest(it) }
+        return Following(episode.id, next, request).also { following = it }
+    }
+
+    // The next episode when there's one that can play. Null too when it can't be found out now
+    private suspend fun playable(episode: JrwiItem): Following? =
+        try {
+            after(episode).takeIf { it.request != null }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
+    override suspend fun first(): PlayItem = start.first().from(start)
+
+    override suspend fun nextTitle(current: PlayItem): String? {
+        val episode = episode(current) ?: return of(current).nextTitle(current)
+        return playable(episode)?.item?.title
+    }
+
+    override suspend fun upNext(current: PlayItem): UpNext? {
+        val episode = episode(current) ?: return of(current).upNext(current)
+        val next = playable(episode)?.item ?: return null
+        return UpNext(next.title, app.jrwi.api.fileUrl(next.thumbnail))
+    }
+
+    override suspend fun next(current: PlayItem): PlayItem? {
+        val episode = episode(current)
+        if (episode == null) {
+            val source = of(current)
+            return source.next(current)?.from(source)
+        }
+        val request = playable(episode)?.request ?: return null
+        val source = FromThisPc(serverSource(app, request), app)
+        return source.first().from(source)
+    }
+
+    override val hasQualities: Boolean
+        get() = playing.hasQualities
+
+    override suspend fun reload(current: PlayItem, seconds: Double): PlayItem? {
+        val source = of(current)
+        return source.reload(current, seconds)?.from(source)
+    }
+
+    override suspend fun playlistItem(videoId: String): PlayItem? =
+        start.playlistItem(videoId)?.from(start)
+
+    override suspend fun started(item: PlayItem, report: PlaybackReport) =
+        of(item).started(item, report)
+
+    override suspend fun progress(item: PlayItem, report: PlaybackReport) =
+        of(item).progress(item, report)
+
+    override suspend fun stopped(item: PlayItem, report: PlaybackReport) =
+        of(item).stopped(item, report)
+
+    override suspend fun ended(item: PlayItem) = of(item).ended(item)
+
+    override suspend fun newerPlace(item: PlayItem): Double? = of(item).newerPlace(item)
+}
 
 /**
  * Plays the copy on this PC of what [inner] would stream, when Winchivist downloaded it and it's

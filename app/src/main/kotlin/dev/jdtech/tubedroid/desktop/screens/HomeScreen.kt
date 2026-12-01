@@ -95,6 +95,13 @@ class HomeModel(
     var watchLater by mutableStateOf<TaPlaylist?>(null)
         private set
 
+    /**
+     * How many of Watch Later's videos are left to watch, for the tally on its tile. Null until
+     * it's counted, and without the playlist.
+     */
+    var watchLaterLeft by mutableStateOf<Int?>(null)
+        private set
+
     /** True while Watch Later is being looked up or made after a click. */
     var watchLaterBusy by mutableStateOf(false)
         private set
@@ -106,15 +113,23 @@ class HomeModel(
         refresh()
     }
 
-    /** Looks up Watch Later for the button, which shows how many videos are in it. */
+    /**
+     * Looks up Watch Later for the button, which shows how many videos are in it and how many of
+     * those are left to watch. TubeArchivist counts a video as unwatched until it's marked watched,
+     * so one that's partly watched counts, and it only lists the playlist's videos it has.
+     */
     fun loadWatchLater() {
         scope.launch {
             try {
-                watchLater = api.findCustomPlaylist(TA_WATCH_LATER)
+                val found = api.findCustomPlaylist(TA_WATCH_LATER)
+                watchLater = found
+                watchLaterLeft = found?.let {
+                    api.getVideos(playlist = it.id, watch = "unwatched").paginate?.totalHits
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Looked up again when the button is clicked
+                // Looked up again when the button is clicked. The tally stays as it was
             }
         }
     }
@@ -452,9 +467,13 @@ fun HomeContent(model: HomeModel, onWatchLater: () -> Unit) {
                                     model.watchLaterBusy -> "Looking for it..."
                                     else ->
                                         model.watchLater?.entries?.size?.let {
-                                            "$it ${if (it == 1) "video" else "videos"}"
+                                            val all = "$it ${if (it == 1) "video" else "videos"}"
+                                            val left = model.watchLaterLeft ?: 0
+                                            if (left > 0) "$all · $left left to watch" else all
                                         }
                                 },
+                            // How many are left to watch, on the tile itself
+                            tally = model.watchLaterLeft?.takeIf { it > 0 },
                             onClick = onWatchLater,
                             modifier = Modifier.width(TILE_WIDTH),
                         )

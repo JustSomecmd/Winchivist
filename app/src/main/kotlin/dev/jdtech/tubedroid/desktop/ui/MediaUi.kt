@@ -659,7 +659,8 @@ fun DetailLine(label: String, value: String, onClick: (() -> Unit)? = null) {
 
 /**
  * A tile for one of the libraries on Home, as Jellyfin's "My Media": a wide card in the accent's
- * colors with the library's icon and name.
+ * colors with the library's icon and name. With a [tally], that number is next to the icon in the
+ * accent, such as how many of a playlist's videos are left to watch: "99+" past 99.
  */
 @Composable
 fun LibraryTile(
@@ -668,6 +669,7 @@ fun LibraryTile(
     detail: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    tally: Int? = null,
 ) {
     val primary = MaterialTheme.colorScheme.primaryContainer
     val dark = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -677,12 +679,27 @@ fun LibraryTile(
             modifier =
                 Modifier.fillMaxSize().background(Brush.linearGradient(listOf(primary, dark))),
         ) {
-            AppIcon(
-                name = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(44.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(
+                    name = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(44.dp),
+                )
+                if (tally != null) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = if (tally > 99) "99+" else tally.toString(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier =
+                            Modifier.clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
+                }
+            }
         }
     }
 }

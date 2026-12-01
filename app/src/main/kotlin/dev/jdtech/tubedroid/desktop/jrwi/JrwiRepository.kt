@@ -607,14 +607,22 @@ class JrwiRepository(
      * The episode the audio goes on to after [item]: the next in its show, or, while the archive
      * can't be reached, the next of those that are on this PC with their audio.
      */
-    suspend fun nextToHear(item: JrwiItem): JrwiItem? =
+    suspend fun nextToHear(item: JrwiItem): JrwiItem? = nextOrKept(item, audio = true)
+
+    /**
+     * The episode the video goes on to after [item]: the next in its show, or, while the archive
+     * can't be reached, the next of those that are on this PC with their video.
+     */
+    suspend fun nextToSee(item: JrwiItem): JrwiItem? = nextOrKept(item, audio = false)
+
+    private suspend fun nextOrKept(item: JrwiItem, audio: Boolean): JrwiItem? =
         try {
             nextInShow(item)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
             val pages = kept?.takeIf { it.unreachable(e) } ?: throw e
-            pages.nextKept(item)
+            pages.nextKept(item, audio)
         }
 
     // Transcripts: the last two read, for a while, so one that gets timed meanwhile is read again

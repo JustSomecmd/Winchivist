@@ -461,14 +461,16 @@ class KeptPages(
         }
 
     /**
-     * The episode after [item] among those of its show and tab that are on this PC with their
-     * audio, by season and number: what the audio player goes on to without the archive.
+     * The episode after [item] among those of its show and tab that are on this PC in the version
+     * that plays, by season and number: what a player goes on to without the archive. The audio
+     * player goes through those with their [audio], the video player through those with their
+     * video.
      */
-    suspend fun nextKept(item: JrwiItem): JrwiItem? {
+    suspend fun nextKept(item: JrwiItem, audio: Boolean = true): JrwiItem? {
         val episodes =
             downloads
                 .all()
-                .filter { it.whole && it.audio && it.episode?.showId == item.show }
+                .filter { it.whole && it.audio == audio && it.episode?.showId == item.show }
                 .mapNotNull { it.episode?.item }
                 .distinct()
         val items =
