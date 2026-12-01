@@ -18,6 +18,9 @@ desktop app uses.
 - The seek bar says what's under the mouse, and under the knob while it's dragged: the time and the chapter's name
 - A SponsorBlock segment is said in a small note at the bottom left of the video: that it was skipped, or that Enter
   skips it
+- A JRWI show plays on: after an episode, its video or its audio, the show's next episode is up next, with Play now
+  and Cancel in the last seconds, and plays by itself when Autoplay is on
+- TubeArchivist Home's Watch Later tile says how many of its videos are left to watch
 - Its own bar along the top of the window, in the app's colours, in place of Windows' white one. Settings can bring
   Windows' own back
 - Tabs in that bar, as a browser's: each has its own pages and its own video. `+` or Ctrl+T opens one, the middle
