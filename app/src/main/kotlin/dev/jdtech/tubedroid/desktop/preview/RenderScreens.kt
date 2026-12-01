@@ -77,6 +77,7 @@ import dev.jdtech.tubedroid.desktop.player.PlayerSettings
 import dev.jdtech.tubedroid.desktop.player.PlaylistPanel
 import dev.jdtech.tubedroid.desktop.player.SettingsPage
 import dev.jdtech.tubedroid.desktop.player.TaPlaybackSource
+import dev.jdtech.tubedroid.desktop.player.UpNext
 import dev.jdtech.tubedroid.desktop.player.playbackSource
 import dev.jdtech.tubedroid.desktop.screens.ChannelModel
 import dev.jdtech.tubedroid.desktop.screens.SearchModel
@@ -292,6 +293,10 @@ private fun render(args: Array<String>) {
             PlayerRequest.Jrwi(SampleArchive.episodes[1].id, audio = true),
             position = 11_383.0,
             duration = 11_395.0,
+            upNext =
+                SampleArchive.episodes[2].let {
+                    UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail))
+                },
         )
         capture("audio-bar-up-next")
         graph.audio.expanded = true

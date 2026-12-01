@@ -369,11 +369,17 @@ internal class PlayerSession(
         duration: Double,
         chapters: List<Double>,
         names: List<String?> = emptyList(),
+        upNext: UpNext? = null,
     ) {
         this.position = position
         this.duration = duration
         this.chapters = chapters
         chapterNames = names
+        // What follows is looked up once the file plays, which it never does there
+        upNext?.let {
+            this.upNext = it.title
+            upNextPicture = it.picture
+        }
         loading = false
         paused = true
     }
