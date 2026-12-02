@@ -155,6 +155,7 @@ private fun render(args: Array<String>) {
         checkOfflineUse()
         checkRowsGoToTheirStart(graph)
         checkTabs()
+        checkCoordinator()
         checkThroughShow(
             graph,
             fromPlaylist =

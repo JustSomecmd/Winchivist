@@ -5,11 +5,8 @@ rootProject.name = "winchivist"
 // The Windows app
 include(":app")
 
-// TubeArchivist's API and models, the same as in the phone app, Tubedroid
-include(":tubearchivist")
-
-// The JRWI archiver's API and models, the same as in the phone app
-include(":jrwi")
+// TubeArchivist's and the JRWI archiver's API clients and models come from the library both apps
+// share, media-clients-kotlin (app/build.gradle.kts)
 
 pluginManagement {
     repositories {

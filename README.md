@@ -65,8 +65,14 @@ To run it yourself, you need JDK 17. On Windows, download an mpv-dev-x86_64 buil
 ./gradlew :app:run
 ```
 
-The `tubearchivist` and `jrwi` modules are the same as Tubedroid's, so both apps talk to TubeArchivist and the JRWI
-archiver the same way. Changes to them are made in both repositories. `app/src/main/resources/hear/jrwi_hear.py` is a
+TubeArchivist's and the JRWI archiver's API clients and models come from
+[media-clients-kotlin](https://github.com/JustSomecmd/media-clients-kotlin), the library Winchivist shares with
+Tubedroid, through JitPack. Both apps talk to the two servers the same way, and a change is made once, in the library.
+
+Settings, Servers, "Media coordinator" connects Winchivist to the media coordinator on the server, with a device token
+from its Devices page. Winchivist uses each part of it as it comes, and works as before without one.
+
+`app/src/main/resources/hear/jrwi_hear.py` is a
 copy of the JRWI archiver's PC program (`jrwi/pc/jrwi_hear.py` there), for an archiver older than 0.14.10; a newer one
 hands out its own copy, which Winchivist fetches and runs in its place.
 

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.jdtech.jellyfin.jrwi.JrwiConfig
 import dev.jdtech.jellyfin.tubearchivist.TaConfig
+import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorConfig
 import java.io.File
 import java.util.prefs.Preferences
 
@@ -185,6 +186,26 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
 
             override val token: String?
                 get() = jrwiToken
+        }
+
+    /**
+     * The media coordinator's address and this PC's device token from its Devices page. The token
+     * is sent to the coordinator's own address alone.
+     */
+    var coordinatorUrl: String? by stored<String?>("coordinator_url", null)
+    var coordinatorToken: String? by stored<String?>("coordinator_token", null)
+
+    val isCoordinatorConfigured: Boolean
+        get() = !coordinatorUrl.isNullOrBlank() && !coordinatorToken.isNullOrBlank()
+
+    /** The coordinator's address and token as its client reads them, each time they're needed. */
+    val coordinator: CoordinatorConfig =
+        object : CoordinatorConfig {
+            override val url: String?
+                get() = coordinatorUrl
+
+            override val token: String?
+                get() = coordinatorToken
         }
 
     /** The Jellyfin server and the user signed in to it. The password itself isn't kept. */

@@ -10,6 +10,9 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // The library Winchivist shares with Tubedroid, built from its tag by JitPack. Only that
+        // library is fetched from there
+        maven("https://jitpack.io") { content { includeGroup("com.github.JustSomecmd") } }
     }
 }
 

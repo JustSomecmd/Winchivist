@@ -57,6 +57,9 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.StartWithWindows
+import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorPing
+import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
+import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
 import dev.jdtech.tubedroid.desktop.jellyfin.Languages
 import dev.jdtech.tubedroid.desktop.jrwi.jrwiErrorText
 import dev.jdtech.tubedroid.desktop.player.StreamQuality
@@ -72,6 +75,7 @@ import dev.jdtech.tubedroid.desktop.ui.errorText
 import dev.jdtech.tubedroid.desktop.ui.formatSize
 import dev.jdtech.tubedroid.desktop.ui.imageCacheSize
 import java.io.File
+import java.io.IOException
 import javax.swing.JFileChooser
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -227,6 +231,7 @@ private fun ServerGroup(settings: AppSettings, onDone: () -> Unit) {
     }
     SettingsSection("JRWI archiver") { JrwiForm(settings) }
     SettingsSection("Jellyfin") { JellyfinForm() }
+    SettingsSection("Media coordinator") { CoordinatorForm(settings) }
 }
 
 @Composable
@@ -460,6 +465,156 @@ private fun JrwiForm(settings: AppSettings) {
         }
     }
 }
+
+/**
+ * The media coordinator's address and this PC's device token, saved only once the coordinator's
+ * ping says the token is an app's. While it's set up, the section says what the coordinator has.
+ */
+@Composable
+private fun CoordinatorForm(settings: AppSettings) {
+    val coordinator = LocalApp.current.coordinator
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf(settings.coordinatorUrl.orEmpty()) }
+    var token by remember { mutableStateOf(settings.coordinatorToken.orEmpty()) }
+    var showToken by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val changed =
+        url.trim().trimEnd('/') != settings.coordinatorUrl.orEmpty() ||
+            token.trim() != settings.coordinatorToken.orEmpty()
+
+    // Set up already: what the coordinator has now, asked again each time the section shows
+    LaunchedEffect(Unit) {
+        if (!settings.isCoordinatorConfigured) return@LaunchedEffect
+        testing = true
+        try {
+            status = coordinatorConnected(coordinator.ping())
+            failed = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed = true
+            status = coordinatorErrorText(e)
+        } finally {
+            testing = false
+        }
+    }
+
+    fun connect() {
+        if (testing || url.isBlank() || token.isBlank()) return
+        testing = true
+        status = null
+        scope.launch {
+            try {
+                val ping = coordinator.check(url, token)
+                settings.coordinatorUrl = url.trim().trimEnd('/')
+                settings.coordinatorToken = token.trim()
+                coordinator.ping()
+                failed = false
+                status = coordinatorConnected(ping)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+                status = coordinatorErrorText(e)
+            } finally {
+                testing = false
+            }
+        }
+    }
+
+    Text(
+        text =
+            "The coordinator runs on your server and keeps the phone app and this PC in step. " +
+                "Make a token for this PC on its Devices page. Winchivist starts using each part " +
+                "of the coordinator as it comes, and works as before without one.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+        value = url,
+        onValueChange = { url = it },
+        label = { Text("Coordinator address") },
+        placeholder = { Text("http://box:8095") },
+        singleLine = true,
+        keyboardOptions =
+            KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = token,
+        onValueChange = { token = it },
+        label = { Text("Device token") },
+        supportingText = { Text("Made on the coordinator's Devices page, starting with mc_") },
+        singleLine = true,
+        visualTransformation =
+            if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { showToken = !showToken }) {
+                Text(if (showToken) "Hide" else "Show")
+            }
+        },
+        keyboardOptions =
+            KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { connect() }),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = ::connect,
+            enabled = !testing && url.isNotBlank() && token.isNotBlank() && changed,
+        ) {
+            Text(if (settings.isCoordinatorConfigured) "Save" else "Connect")
+        }
+        if (settings.isCoordinatorConfigured) {
+            Spacer(Modifier.width(Spacings.small))
+            OutlinedButton(
+                onClick = {
+                    settings.coordinatorUrl = null
+                    settings.coordinatorToken = null
+                    url = ""
+                    token = ""
+                    status = null
+                    failed = false
+                }
+            ) {
+                Text("Disconnect")
+            }
+        }
+        Spacer(Modifier.width(Spacings.medium))
+        if (testing) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+            status?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color =
+                        if (failed) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+/** "Connected as Desktop, coordinator 0.5.0 (contract 0.1)". */
+private fun coordinatorConnected(ping: CoordinatorPing): String = buildString {
+    append("Connected")
+    ping.device?.name?.takeIf { it.isNotBlank() }?.let { append(" as ").append(it) }
+    ping.version?.let { append(", coordinator ").append(it) }
+    ping.contract?.let { append(" (contract ").append(it).append(')') }
+}
+
+private fun coordinatorErrorText(e: Throwable): String =
+    when (e) {
+        is IllegalArgumentException -> "That address isn't valid"
+        is CoordinatorTokenRefused,
+        is NotACoordinator -> e.message ?: e.toString()
+        is IOException -> "Can't reach the coordinator. Check the address."
+        else -> e.message ?: e.toString()
+    }
 
 @Composable
 private fun DownloadSettings(settings: AppSettings) {

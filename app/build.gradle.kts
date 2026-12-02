@@ -12,8 +12,8 @@ plugins {
 java { toolchain { languageVersion = Versions.JAVA } }
 
 dependencies {
-    implementation(projects.tubearchivist)
-    implementation(projects.jrwi)
+    // TubeArchivist's and the JRWI archiver's API clients and models, shared with Tubedroid
+    implementation(libs.media.clients)
     implementation(compose.desktop.currentOs)
     implementation(libs.compose.mp.material3)
     implementation(libs.kotlinx.coroutines.swing)
