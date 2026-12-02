@@ -96,6 +96,8 @@ fun main(args: Array<String>) {
     val graph = AppGraph(settings)
     installImageLoader(graph.api, graph.jrwi.api, settings.imageCacheMb)
     val checks = BackgroundChecks(graph)
+    // One stream from the coordinator and one from the archiver, for every page and tab
+    graph.live.start()
 
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)
@@ -110,9 +112,11 @@ fun main(args: Array<String>) {
         }
 
         // The checks run for the servers that are set up, and tell what they find through the tray
+        // The coordinator, when it's set up, tells about either server
         val notifies =
-            (settings.notifyNewItems && graph.jellyfin.isSignedIn) ||
-                (settings.notifyBots && settings.isConfigured)
+            (settings.notifyNewItems &&
+                (graph.jellyfin.isSignedIn || settings.isCoordinatorConfigured)) ||
+                (settings.notifyBots && (settings.isConfigured || settings.isCoordinatorConfigured))
         val tray = canUseTray && (settings.keepInTray || notifies)
         if (tray && icon != null) {
             Tray(

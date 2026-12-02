@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiDownloader
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiRepository
@@ -24,6 +25,8 @@ class AppGraph(val settings: AppSettings) {
     val jrwi = JrwiRepository(JrwiApi(settings.jrwi), jellyfin, api)
     /** The media coordinator, when one is set up in Settings. */
     val coordinator = Coordinator(settings.coordinator)
+    /** What the coordinator and the archiver tell by themselves, once started by the app. */
+    val live = LiveUpdates(this)
     val downloads =
         Downloads(settings, api) { address ->
             // The archiver's token goes with a file only when the address is the archiver's own

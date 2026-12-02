@@ -3,9 +3,9 @@ package dev.jdtech.tubedroid.desktop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
 import dev.jdtech.jellyfin.jrwi.JrwiConfig
 import dev.jdtech.jellyfin.tubearchivist.TaConfig
-import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorConfig
 import java.io.File
 import java.util.prefs.Preferences
 
@@ -197,6 +197,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
 
     val isCoordinatorConfigured: Boolean
         get() = !coordinatorUrl.isNullOrBlank() && !coordinatorToken.isNullOrBlank()
+
+    /**
+     * Where the coordinator's events were last read to, as its address, a line break and the last
+     * event's number, so events that came while Winchivist was closed are told when it starts.
+     */
+    var coordinatorLastEvent: String? by stored<String?>("coordinator_last_event", null)
 
     /** The coordinator's address and token as its client reads them, each time they're needed. */
     val coordinator: CoordinatorConfig =

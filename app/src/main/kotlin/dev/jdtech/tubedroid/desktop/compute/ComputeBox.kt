@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
+import dev.jdtech.jellyfin.jrwi.JrwiEvent
+import dev.jdtech.jellyfin.jrwi.JrwiEventType
+import dev.jdtech.jellyfin.jrwi.JrwiUpdate
 import dev.jdtech.tubedroid.desktop.AppGraph
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.appDataFolder
@@ -234,6 +237,12 @@ class ComputeBox(private val app: AppGraph) {
     // hand, isn't started over every half minute
     private var notBefore = 0L
 
+    // Whether that wait is the hour after a stop by hand, which news from the archiver leaves be
+    private var heldByHand = false
+
+    // The episodes this PC has started hearing since Winchivist started
+    private val tried: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     init {
         // The program hears in processes of its own, which mustn't outlive Winchivist
         Runtime.getRuntime()
@@ -263,7 +272,38 @@ class ComputeBox(private val app: AppGraph) {
                     }
                 }
         }
+        // What the archiver's stream tells about episodes to hear (v0.34), so a new one is looked
+        // at the moment it waits, rather than at the next half-hourly look
+        scope.launch {
+            app.live.archiverUpdates.collect { update ->
+                if (update is JrwiUpdate.Event) heard(update.event)
+            }
+        }
     }
+
+    private fun heard(event: JrwiEvent) {
+        val itemId = event.job?.itemId ?: return
+        when (event.type) {
+            // One to hear, new or let go of by whoever was hearing it
+            JrwiEventType.JOB_WAITING,
+            JrwiEventType.JOB_RELEASED ->
+                // Not for one this PC tried and let go of itself, which would go round and round
+                if (itemId !in tried && !stillHeldByHand()) notBefore = 0
+            // Someone took it, or it's heard: the question no longer stands for it
+            JrwiEventType.JOB_CLAIMED,
+            JrwiEventType.JOB_TIMED -> {
+                val left = asking?.filter { it.itemId != itemId } ?: return
+                if (left.size != asking?.size) asking = left.takeIf { it.isNotEmpty() }
+            }
+        }
+    }
+
+    private fun stillHeldByHand(): Boolean = heldByHand && System.currentTimeMillis() < notBefore
+
+    // When it looks again by itself: much later while the archiver's stream tells it of new
+    // episodes, as the half-hourly look is then only for what a dropped stream missed
+    private fun lookAgainIn(): Long =
+        if (app.live.archiverLive.value) LIVE_AGAIN_MS else AUTO_AGAIN_MS
 
     // What was heard and sent since Winchivist started, as "item model". The archiver doesn't
     // count a hearing it couldn't match, and that one isn't heard again every round
@@ -315,7 +355,8 @@ class ComputeBox(private val app: AppGraph) {
             asking = todo.takeIf { it.isNotEmpty() && ableToHear() }
         } finally {
             state = State.WAITING
-            notBefore = System.currentTimeMillis() + AUTO_AGAIN_MS
+            heldByHand = false
+            notBefore = System.currentTimeMillis() + lookAgainIn()
         }
     }
 
@@ -358,6 +399,7 @@ class ComputeBox(private val app: AppGraph) {
     /** Asks again as soon as an episode waits, whatever "not now" said. */
     fun askAgain() {
         settings.hearAskAfter = null
+        heldByHand = false
         notBefore = 0
     }
 
@@ -557,7 +599,9 @@ class ComputeBox(private val app: AppGraph) {
             pausing = false
             stopping = false
             state = State.WAITING
-            notBefore = System.currentTimeMillis() + again
+            heldByHand = again == HELD_AFTER_STOP_MS
+            notBefore =
+                System.currentTimeMillis() + if (again == AUTO_AGAIN_MS) lookAgainIn() else again
         }
     }
 
@@ -572,6 +616,7 @@ class ComputeBox(private val app: AppGraph) {
 
     /** Hears one episode with the program, following the events it prints. */
     private suspend fun hearOne(job: HearJob, model: String): Heard {
+        tried += job.itemId
         val last = ArrayDeque<String>()
         var found: Double? = null
         var outcome: String? = null
@@ -1256,6 +1301,7 @@ class ComputeBox(private val app: AppGraph) {
         private const val FEATURE = "transcript_jobs"
         private const val WATCH_EVERY_MS = 30_000L
         private const val AUTO_AGAIN_MS = 30 * 60_000L
+        private const val LIVE_AGAIN_MS = 6 * 60 * 60_000L
         private const val HELD_AFTER_STOP_MS = 60 * 60_000L
         private const val ASK_AGAIN_MS = 60 * 60_000L
         private const val ASK_HELD_AT_MOST_MS = 26 * 60 * 60_000L

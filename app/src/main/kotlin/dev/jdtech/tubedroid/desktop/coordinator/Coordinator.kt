@@ -1,40 +1,14 @@
 package dev.jdtech.tubedroid.desktop.coordinator
 
+import dev.jdtech.jellyfin.coordinator.CoordinatorApi
+import dev.jdtech.jellyfin.coordinator.CoordinatorApiException
+import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
+import dev.jdtech.jellyfin.coordinator.CoordinatorPing
 import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-
-/** The address and device token of the media coordinator, as Settings keeps them. */
-interface CoordinatorConfig {
-    val url: String?
-    val token: String?
-}
-
-/** What the coordinator says it is and has, from its ping (contract v0.1). */
-@Serializable
-data class CoordinatorPing(
-    val name: String = "",
-    val version: String? = null,
-    val contract: String? = null,
-    val features: List<String> = emptyList(),
-    val device: CoordinatorDevice? = null,
-)
-
-/** The device a token belongs to, as the coordinator's Devices page names it. */
-@Serializable
-data class CoordinatorDevice(
-    val name: String = "",
-    val kind: String = "",
-    @SerialName("created") val created: String? = null,
-)
 
 /** The coordinator turned the token down: unknown, taken back, or a feed reader's. */
 class CoordinatorTokenRefused(message: String) : IOException(message)
@@ -44,91 +18,79 @@ class NotACoordinator(message: String) : IOException(message)
 
 /**
  * The media coordinator, the service on the server that keeps the apps in step (see
- * `claude/coordinator-contract.md`). Phase 0 has only its ping, which tells what it has and whose
- * token this is.
+ * `claude/coordinator-contract.md`), through the client in the library both apps share. What
+ * Winchivist adds on top is for Settings: an address is taken only as a plain web address, and a
+ * token only when the coordinator names it as an app's.
  *
- * The device token goes to the coordinator's own address alone, in `Authorization`, and never in an
- * address. Redirects aren't followed, so it can't be sent on to another one.
+ * The library sends the device token to the coordinator's own address alone, in `Authorization`,
+ * never in an address. A redirect to another address goes without it (OkHttp drops `Authorization`
+ * when a redirect leaves the scheme, host and port it was for).
  */
-class Coordinator(private val config: CoordinatorConfig) {
-    private val client =
-        OkHttpClient.Builder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
-
-    private val json = Json { ignoreUnknownKeys = true }
-
-    /** What the coordinator last said it has, or nothing before it was asked. */
-    @Volatile
-    var features: Set<String> = emptySet()
-        private set
+class Coordinator(config: CoordinatorConfig) {
+    val api = CoordinatorApi(config)
 
     val isConfigured: Boolean
-        get() = !config.url.isNullOrBlank() && !config.token.isNullOrBlank()
+        get() = api.isConfigured
 
-    /** Whether the coordinator has [feature], as far as its last ping said. */
-    fun has(feature: String): Boolean = isConfigured && feature in features
+    /**
+     * Whether the coordinator has [feature] now, as far as it can be asked. With [fresh] it's asked
+     * again rather than taken from the last 15 minutes, for the features that come and go with the
+     * coordinator's own connections. False without a coordinator, or one that can't be reached.
+     */
+    suspend fun has(feature: String, fresh: Boolean = false): Boolean =
+        api.isConfigured && api.has(feature, fresh)
 
-    /** Asks the coordinator in Settings what it has. */
-    suspend fun ping(): CoordinatorPing {
-        val url = config.url ?: throw IllegalStateException("No coordinator set up")
-        val token = config.token ?: throw IllegalStateException("No coordinator set up")
-        return check(url, token).also { features = it.features.toSet() }
-    }
+    /** Asks the coordinator in Settings what it is and has, and whose the token is. */
+    suspend fun ping(): CoordinatorPing =
+        try {
+            api.getPing()
+        } catch (e: CoordinatorApiException) {
+            throw if (e.code == 401 || e.code == 403) refused(e) else e
+        }
 
     /**
      * Checks an address and token before they're kept: the ping has to come from the media
      * coordinator, and name the device the token belongs to, an app's.
      */
     suspend fun check(url: String, token: String): CoordinatorPing {
-        val ping =
-            base(url)?.newBuilder()?.addPathSegments("api/ping")?.build()
-                ?: throw IllegalArgumentException("Invalid address")
-        val request =
-            Request.Builder()
-                .url(ping)
-                .header("Authorization", "Bearer ${token.trim()}")
-                .header("Accept", "application/json")
-                .build()
-        val answer =
-            withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { response ->
-                    val body = response.body.string()
-                    when {
-                        response.code == 401 ->
-                            throw CoordinatorTokenRefused(
-                                "The coordinator doesn't know this token, or it was taken back"
-                            )
-                        response.isRedirect -> throw NotACoordinator("The address sends elsewhere")
-                        !response.isSuccessful ->
-                            throw IOException("The coordinator answered ${response.code}")
-                    }
-                    body
-                }
-            }
+        val address = base(url) ?: throw IllegalArgumentException("Invalid address")
         val found =
             try {
-                json.decodeFromString(CoordinatorPing.serializer(), answer)
-            } catch (e: Exception) {
-                throw NotACoordinator("What answered there isn't the media coordinator")
+                api.check(address.toString().trimEnd('/'), token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: CoordinatorApiException) {
+                throw if (e.code == 401 || e.code == 403) refused(e) else e
+            } catch (e: SerializationException) {
+                throw NotACoordinator(NOT_IT)
+            } catch (e: IOException) {
+                // The library's word for a ping that names another service
+                if (e.message?.startsWith("That address answers as") == true) {
+                    throw NotACoordinator(NOT_IT)
+                }
+                throw e
             }
-        if (found.name != NAME) {
-            throw NotACoordinator("What answered there isn't the media coordinator")
-        }
+        if (found.name != NAME) throw NotACoordinator(NOT_IT)
         val device =
             found.device
                 ?: throw CoordinatorTokenRefused("The coordinator didn't say whose token this is")
         if (device.kind != APP_KIND) {
             throw CoordinatorTokenRefused(
-                "This token is for the coordinator's ${device.kind.ifBlank { "other" }} side, " +
-                    "not for an app"
+                "This token is for the coordinator's ${device.kind.ifBlank { "other" }} " +
+                    "side, not for an app"
             )
         }
         return found
     }
+
+    private fun refused(e: CoordinatorApiException) =
+        CoordinatorTokenRefused(
+            if (e.errorCode == CoordinatorApi.WRONG_KIND) {
+                "This token is for the feed reader, not for an app"
+            } else {
+                "The coordinator doesn't know this token, or it was taken back"
+            }
+        )
 
     companion object {
         /** What the coordinator calls itself in its ping. */
@@ -137,9 +99,11 @@ class Coordinator(private val config: CoordinatorConfig) {
         /** The kind of token an app is given, as opposed to the feed reader's. */
         const val APP_KIND = "app"
 
+        private const val NOT_IT = "What answered there isn't the media coordinator"
+
         /**
-         * The coordinator's address as typed, as a web address: only http and https, with nothing
-         * after the host and port but a path, which requests go under.
+         * The coordinator's address as typed, as a web address: only http and https, without a
+         * query, a fragment or a user name.
          */
         fun base(url: String): HttpUrl? {
             val parsed = url.trim().trimEnd('/').toHttpUrlOrNull() ?: return null

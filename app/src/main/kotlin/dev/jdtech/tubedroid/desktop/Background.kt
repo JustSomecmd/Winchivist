@@ -1,5 +1,8 @@
 package dev.jdtech.tubedroid.desktop
 
+import dev.jdtech.jellyfin.coordinator.CoordinatorEventType
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
+import dev.jdtech.jellyfin.coordinator.CoordinatorJellyfinItem
 import dev.jdtech.jellyfin.tubearchivist.TaTaskResult
 import dev.jdtech.tubedroid.desktop.player.episodeTitle
 import java.io.File
@@ -9,6 +12,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -27,6 +31,11 @@ import org.jellyfin.sdk.model.api.BaseItemKind
  *
  * Jellyfin says so itself when its library changes, so a new item is told about at once.
  * TubeArchivist tells nothing by itself, and is asked every minute.
+ *
+ * With the media coordinator set up, it watches both servers instead and its events are told
+ * (contract v0.2). While its ping lists `jellyfin_events` or `ta_blocked`, the own check for that
+ * server is left out, so nothing is told twice; when it stops listing one, the own check takes over
+ * again at its next turn.
  */
 class BackgroundChecks(private val app: AppGraph) {
     // One check for new items at a time, as they share what's remembered
@@ -34,7 +43,34 @@ class BackgroundChecks(private val app: AppGraph) {
 
     /** Listens and looks until cancelled, telling [notify] what's new. */
     suspend fun run(notify: (title: String, text: String) -> Unit) {
+        val notices = CoordinatorNotices(app.settings, notify)
         coroutineScope {
+            // What the coordinator tells. Jellyfin items come one event each, so a scan's are
+            // given a few seconds and told together
+            launch {
+                val waiting = mutableListOf<CoordinatorJellyfinItem>()
+                var settle: Job? = null
+                app.live.coordinatorEvents.collect { event ->
+                    when (event.type) {
+                        CoordinatorEventType.TA_BLOCKED -> notices.blocked(event)
+                        CoordinatorEventType.JELLYFIN_ITEM_ADDED -> {
+                            val item = event.jellyfinItem ?: return@collect
+                            synchronized(waiting) { waiting += item }
+                            settle?.cancel()
+                            settle = launch {
+                                delay(ADDED_SETTLE_MS)
+                                val items =
+                                    synchronized(waiting) {
+                                        waiting.toList().also { waiting.clear() }
+                                    }
+                                quietly {
+                                    newItems.withLock { tellCoordinatorItems(items, notices) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // The moment Jellyfin says it added something. A scan adds several in a row, so it's
             // given a few seconds, and what's added meanwhile is looked for once more after
             launch {
@@ -45,7 +81,9 @@ class BackgroundChecks(private val app: AppGraph) {
                         .conflate()
                         .collect {
                             delay(ADDED_SETTLE_MS)
-                            lookForNewItems(notify)
+                            if (!coordinatorHas(CoordinatorFeature.JELLYFIN_EVENTS)) {
+                                lookForNewItems(notify)
+                            }
                         }
                     // The connection gave up: it's listened to again in a while
                     delay(LISTEN_AGAIN_MS)
@@ -56,16 +94,52 @@ class BackgroundChecks(private val app: AppGraph) {
                 // Not in the way of the app starting up
                 delay(FIRST_AFTER_MS)
                 while (true) {
-                    lookForNewItems(notify)
+                    if (!coordinatorHas(CoordinatorFeature.JELLYFIN_EVENTS)) lookForNewItems(notify)
                     delay(NEW_ITEMS_EVERY_MS)
                 }
             }
             launch {
                 delay(FIRST_AFTER_MS)
                 while (true) {
-                    lookForBots(notify)
+                    if (!coordinatorHas(CoordinatorFeature.TA_BLOCKED)) lookForBots(notify)
                     delay(BOTS_EVERY_MS)
                 }
+            }
+        }
+    }
+
+    // Asked fresh each time, as the coordinator lists these only while it reaches that server.
+    // One that can't be reached has nothing, so the own check goes ahead
+    private suspend fun coordinatorHas(feature: String): Boolean =
+        try {
+            app.coordinator.has(feature, fresh = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+
+    /**
+     * Tells the items the coordinator says Jellyfin added, leaving out any the own check already
+     * knows, and remembers them for when the own check takes over again.
+     */
+    private suspend fun tellCoordinatorItems(
+        items: List<CoordinatorJellyfinItem>,
+        notices: CoordinatorNotices,
+    ) {
+        if (items.isEmpty()) return
+        // The known items are kept for the server and user signed in to here
+        val file = if (app.jellyfin.isSignedIn) knownFile() else null
+        val known = file?.let { withContext(Dispatchers.IO) { readKnown(it) } }
+        val new =
+            items
+                .distinctBy { it.jellyfinId }
+                .filter { known == null || it.jellyfinId !in known.second }
+        notices.items(new)
+        // Before the own check's first look there's nothing to add to: that look reads it all
+        if (file != null && known != null && new.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                writeKnown(file, known.first, known.second + new.map { it.jellyfinId })
             }
         }
     }
@@ -215,9 +289,8 @@ class BackgroundChecks(private val app: AppGraph) {
         // The latest failure names its task
         val latest = new.maxByOrNull { finishedAt(it) ?: 0L } ?: return
         notify(
-            "YouTube bot detection stopped TubeArchivist",
-            "${taskName(latest.name)} was stopped because YouTube asked to confirm it's not a " +
-                "bot. Importing your YouTube cookies in TubeArchivist's settings often helps.",
+            CoordinatorNotices.BOTS_TITLE,
+            CoordinatorNotices.botsText(CoordinatorNotices.taskName(latest.name)),
         )
     }
 
@@ -225,16 +298,6 @@ class BackgroundChecks(private val app: AppGraph) {
         val text = listOfNotNull(result, traceback).joinToString("\n")
         return BOT_MESSAGES.any { text.contains(it, ignoreCase = true) }
     }
-
-    private fun taskName(name: String): String =
-        when (name) {
-            "download_pending" -> "The download queue"
-            "update_subscribed" -> "The subscription rescan"
-            "extract_download" -> "Adding to the download queue"
-            "check_reindex" -> "The reindex"
-            "subscribe_to" -> "Adding a subscription"
-            else -> "A background task"
-        }
 
     private fun finishedAt(result: TaTaskResult): Long? {
         val text = result.dateDone ?: return null

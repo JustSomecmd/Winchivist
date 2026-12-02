@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorEventType
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaDownloadItem
 import dev.jdtech.jellyfin.tubearchivist.TaNotification
@@ -43,6 +45,8 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
@@ -58,7 +62,9 @@ import dev.jdtech.tubedroid.desktop.ui.errorText
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class QueueFilter(val label: String, val apiValue: String) {
     PENDING("Pending", "pending"),
@@ -85,8 +91,14 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
         filter = next
     }
 
-    /** Keeps the progress of TubeArchivist's tasks current while the queue is shown. */
-    suspend fun followNotifications() {
+    /**
+     * Keeps the progress of TubeArchivist's tasks current while the queue is shown. A task's
+     * progress is asked for every second and a half while one runs. With nothing running, and the
+     * media coordinator's stream held with its `video_*` events, the queue waits for the
+     * coordinator to tell of a video found, downloaded or failed (or half a minute) instead of
+     * asking every 5 seconds.
+     */
+    suspend fun followNotifications(live: LiveUpdates? = null, coordinator: Coordinator? = null) {
         while (true) {
             val before = notifications
             val now =
@@ -104,7 +116,25 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
             if (now.size < before.size || (downloadBefore != null && download != downloadBefore)) {
                 lists.getValue(filter).reload()
             }
-            delay(if (now.isEmpty()) 5000 else 1500)
+            if (now.isNotEmpty()) {
+                delay(BUSY_MS)
+            } else if (
+                live != null &&
+                    coordinator != null &&
+                    live.coordinatorLive.value &&
+                    coordinator.has(CoordinatorFeature.VIDEO_EVENTS)
+            ) {
+                val told =
+                    withTimeoutOrNull(TOLD_WAIT_MS) {
+                        live.coordinatorEvents.first {
+                            it.type.startsWith("video_") ||
+                                it.type == CoordinatorEventType.TA_BLOCKED
+                        }
+                    }
+                if (told?.video != null) lists.getValue(filter).reload()
+            } else {
+                delay(IDLE_MS)
+            }
         }
     }
 
@@ -164,6 +194,10 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
 
     private companion object {
         const val DOWNLOAD_GROUP = "download:run"
+        const val BUSY_MS = 1500L
+        const val IDLE_MS = 5000L
+        // Asked all the same now and then, for a task started from TubeArchivist's own page
+        const val TOLD_WAIT_MS = 30_000L
     }
 }
 
@@ -343,7 +377,8 @@ private fun QueueContent(model: QueueModel) {
     val navigator = LocalNavigator.current
     var dialog by remember { mutableStateOf<String?>(null) }
     val list = model.lists.getValue(model.filter)
-    LaunchedEffect(Unit) { model.followNotifications() }
+    val app = LocalApp.current
+    LaunchedEffect(Unit) { model.followNotifications(app.live, app.coordinator) }
     LaunchedEffect(model.filter) { if (list.items.isEmpty() && !list.endReached) list.loadMore() }
     LoadMoreEffect(model.listState) { model.lists.getValue(model.filter).loadMore() }
 

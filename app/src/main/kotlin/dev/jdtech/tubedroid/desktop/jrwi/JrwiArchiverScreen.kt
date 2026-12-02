@@ -46,9 +46,11 @@ import dev.jdtech.jellyfin.jrwi.JrwiFeature
 import dev.jdtech.jellyfin.jrwi.JrwiPodcast
 import dev.jdtech.jellyfin.jrwi.JrwiProblem
 import dev.jdtech.jellyfin.jrwi.JrwiStatus
+import dev.jdtech.jellyfin.jrwi.JrwiUpdate
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.screens.RefreshButton
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
@@ -66,9 +68,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The archiver at work: what it's doing, read every few seconds during a check or while it works in
@@ -110,31 +114,64 @@ class JrwiArchiverModel(private val repository: JrwiRepository, private val scop
 
     fun has(feature: String): Boolean = features?.contains(feature) == true
 
-    /** Follows the archiver for as long as the page shows. */
-    suspend fun follow() {
+    /**
+     * Follows the archiver for as long as the page shows. While [live] holds the archiver's stream,
+     * its status comes pushed (at most every 2 seconds) and an event has the rest read again, so
+     * the page asks by itself only every 10 minutes. Without the stream it asks every 5 seconds
+     * while a check runs and every minute otherwise, as before.
+     */
+    suspend fun follow(live: LiveUpdates? = null): Unit = coroutineScope {
+        val told = Channel<JrwiUpdate>(Channel.UNLIMITED)
+        live?.let { launch { it.archiverUpdates.collect { update -> told.send(update) } } }
+        read()
         while (true) {
-            read()
             val current = status
             val busy = current?.running == true || current?.background != null
-            delay(if (busy) BUSY_REFRESH_MS else IDLE_REFRESH_MS)
+            val wait =
+                when {
+                    live?.archiverLive?.value == true -> LIVE_REFRESH_MS
+                    busy -> BUSY_REFRESH_MS
+                    else -> IDLE_REFRESH_MS
+                }
+            when (val update = withTimeoutOrNull(wait) { told.receive() }) {
+                null -> read()
+                is JrwiUpdate.Status -> apply(update.status)
+                is JrwiUpdate.Event -> {
+                    // A check tells of each post it saves, so they're taken together
+                    delay(EVENT_SETTLE_MS)
+                    var pushed: JrwiStatus? = null
+                    while (true) {
+                        val next = told.tryReceive().getOrNull() ?: break
+                        if (next is JrwiUpdate.Status) pushed = next.status
+                    }
+                    if (pushed != null) apply(pushed, details = true) else read(details = true)
+                }
+                // The stream was taken up again, and what came meanwhile is read
+                is JrwiUpdate.Ready -> read()
+                else -> Unit
+            }
         }
     }
 
     /** Reads the status now, and with [details] everything else too. */
     suspend fun read(details: Boolean = false) {
         try {
-            val read = api.getStatus()
-            status = read
-            error = null
-            if (details || !detailsRead || read.lastCheckFinished != detailsFor) {
-                detailsFor = read.lastCheckFinished
-                detailsRead = true
-                readDetails()
-            }
+            apply(api.getStatus(), details)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = jrwiErrorText(e)
+        }
+    }
+
+    /** Shows [read] as the status, and reads the rest when a check finished or [details]. */
+    private suspend fun apply(read: JrwiStatus, details: Boolean = false) {
+        status = read
+        error = null
+        if (details || !detailsRead || read.lastCheckFinished != detailsFor) {
+            detailsFor = read.lastCheckFinished
+            detailsRead = true
+            readDetails()
         }
     }
 
@@ -211,6 +248,9 @@ class JrwiArchiverModel(private val repository: JrwiRepository, private val scop
     private companion object {
         const val BUSY_REFRESH_MS = 5_000L
         const val IDLE_REFRESH_MS = 60_000L
+        // While the archiver's stream is held, for what a missed push left out
+        const val LIVE_REFRESH_MS = 10 * 60_000L
+        const val EVENT_SETTLE_MS = 2_000L
         const val PODCAST_READ_MS = 3_000L
         const val EVENT_DAYS = 7L
         const val MAX_EVENTS = 30
@@ -228,7 +268,7 @@ fun JrwiArchiverScreen() {
     val navigator = LocalNavigator.current
     val model = rememberPageModel("jrwi-archiver") { scope -> JrwiArchiverModel(app.jrwi, scope) }
     // Only while it's shown, so the archiver is asked only then
-    LaunchedEffect(model) { model.follow() }
+    LaunchedEffect(model) { model.follow(app.live) }
     val open: (Long) -> Unit = { navigator.open(Route.JrwiPost(it)) }
     JrwiSheetTheme {
         Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {

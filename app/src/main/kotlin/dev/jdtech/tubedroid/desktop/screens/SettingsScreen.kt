@@ -52,12 +52,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorPing
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.StartWithWindows
-import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorPing
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
 import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
 import dev.jdtech.tubedroid.desktop.jellyfin.Languages
