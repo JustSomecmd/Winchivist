@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.tubearchivist.TaApi
+import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.jellyfin.tubearchivist.TaComment
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
@@ -62,7 +65,6 @@ import dev.jdtech.tubedroid.desktop.ui.ColumnScrollbar
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
 import dev.jdtech.tubedroid.desktop.ui.DetailButton
 import dev.jdtech.tubedroid.desktop.ui.DetailHeader
-import dev.jdtech.tubedroid.desktop.ui.DetailLine
 import dev.jdtech.tubedroid.desktop.ui.DetailMoreButton
 import dev.jdtech.tubedroid.desktop.ui.InfoRow
 import dev.jdtech.tubedroid.desktop.ui.ItemAction
@@ -386,9 +388,7 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                 },
                 details = {
                     video.channel?.let { channel ->
-                        DetailLine(label = "Channel", value = channel.name) {
-                            navigator.open(Route.Channel(channel.id))
-                        }
+                        VideoChannel(channel) { navigator.open(Route.Channel(channel.id)) }
                     }
                     if (download != null) DownloadProgress(download)
                     video.description
@@ -796,3 +796,41 @@ private fun videoInfo(video: TaVideo): List<String> =
         video.stats?.viewCount?.let { "${formatCount(it)} views" },
         video.stats?.likeCount?.let { "${formatCount(it)} likes" },
     )
+
+/** The video's channel: its picture, its name in large type and its subscribers, to open it. */
+@Composable
+private fun VideoChannel(channel: TaChannel, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
+        modifier =
+            Modifier.padding(vertical = Spacings.small)
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(onClick = onClick)
+                .padding(end = Spacings.medium),
+    ) {
+        Box(
+            modifier =
+                Modifier.size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            TaImage(path = channel.thumbUrl, modifier = Modifier.fillMaxSize())
+        }
+        Column {
+            Text(
+                text = channel.name,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            channel.subs?.let {
+                Text(
+                    text = "${formatCount(it)} subscribers",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}

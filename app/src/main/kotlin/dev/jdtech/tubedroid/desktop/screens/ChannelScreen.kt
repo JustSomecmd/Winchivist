@@ -164,7 +164,15 @@ class ChannelModel(
     fun videos(tab: ChannelTab): PagedList<TaVideo> =
         videoLists.getOrPut(tab) {
             PagedList(scope, key = TaVideo::youtubeId) { page ->
-                api.getVideos(page = page, channel = channelId, type = tab.videoType)
+                api.getVideos(
+                    page = page,
+                    channel = channelId,
+                    type = tab.videoType,
+                    // Newest upload first, watched or not, as TubeArchivist gives no order
+                    // otherwise
+                    sort = "published",
+                    order = "desc",
+                )
             }
         }
 
@@ -176,7 +184,7 @@ class ChannelModel(
     /** Every video of the channel, for choosing some on the server side. */
     val serverVideos =
         PagedList(scope, key = TaVideo::youtubeId) { page ->
-            api.getVideos(page = page, channel = channelId)
+            api.getVideos(page = page, channel = channelId, sort = "published", order = "desc")
         }
 
     val grids = mutableMapOf<ChannelTab, LazyGridState>()
