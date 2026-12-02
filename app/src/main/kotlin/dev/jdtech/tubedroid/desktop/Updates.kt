@@ -4,7 +4,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 import kotlin.system.exitProcess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,6 +21,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+/** Why GitHub couldn't be read for an update, in words for Settings. */
+class UpdateCheckFailed(message: String) : IOException(message)
 
 /**
  * Looks on GitHub for a newer Winchivist and installs it: the installer is downloaded, started, and
@@ -36,46 +47,112 @@ class Updates {
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
 
+    // For the release page's redirect, which names the newest tag
+    private val noRedirects = client.newBuilder().followRedirects(false).build()
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /** This copy's version, which the installer sets; none when run from Gradle. */
     val current: String? = System.getProperty("jpackage.app-version")
 
     /**
-     * Looks for a newer release. Returns whether there is one; throws when GitHub can't be read.
+     * Looks for a newer release. Returns whether there is one; throws [UpdateCheckFailed], saying
+     * why, when GitHub can't be read.
      *
-     * GitHub doesn't list releases in date order, so the newest tags are found first and then their
-     * releases.
+     * First from GitHub's web pages, which aren't held to the API's limit of 60 requests an hour
+     * for each network (a VPN's address can be shared with many others): the newest release's page
+     * names its tag, and its installer is looked for at its download address. When that fails, from
+     * GitHub's API as before, which also finds an earlier release while the newest one is still
+     * getting its installer.
      */
     suspend fun checkForUpdate(): Boolean =
         withContext(Dispatchers.IO) {
             checking = true
             try {
                 val installed = current
-                val tags =
-                    get("git/matching-refs/tags/$TAG_PREFIX")
-                        ?.let { json.decodeFromString<List<Ref>>(it) }
-                        .orEmpty()
-                        .map { it.ref.removePrefix("refs/tags/") }
-                        .filter {
-                            installed != null && compareVersions(versionOf(it), installed) > 0
-                        }
-                        .sortedWith { a, b -> compareVersions(versionOf(b), versionOf(a)) }
-                // The newest release may still be getting its installer, so the one before it
-                // will do until then
                 val newer =
-                    tags.take(TAGS_TO_TRY).firstNotNullOfOrNull { tag ->
-                        get("releases/tags/$tag")
-                            ?.let { json.decodeFromString<Release>(it) }
-                            ?.takeIf { release ->
-                                !release.draft && release.assets.any { it.name.endsWith(".msi") }
-                            }
+                    try {
+                        fromReleasePage(installed)
+                    } catch (e: IOException) {
+                        System.err.println("GitHub's release page couldn't be read: $e")
+                        fromApi(installed)
                     }
                 available = newer
                 newer != null
             } finally {
                 checking = false
             }
+        }
+
+    // The newest release from github.com/<repository>/releases/latest, which answers with a
+    // redirect
+    // to the release's own page. Null when it isn't newer or has no installer yet.
+    private fun fromReleasePage(installed: String?): Release? {
+        val tag = withRetry {
+            val request = Request.Builder().url("$WEB/$REPOSITORY/releases/latest").build()
+            noRedirects.newCall(request).execute().use { response ->
+                val location = response.header("Location")
+                if (!response.isRedirect || location == null) {
+                    throw IOException("GitHub's release page answered ${response.code}")
+                }
+                LATEST_TAG.matchEntire(location)?.groupValues?.get(1)
+                    ?: throw IOException("GitHub's release page pointed elsewhere")
+            }
+        }
+        if (installed == null || compareVersions(versionOf(tag), installed) <= 0) return null
+        val name = "Winchivist-${versionOf(tag)}.msi"
+        val url = "$WEB/$REPOSITORY/releases/download/$tag/$name"
+        // github.com sends an installer that's there on to where it's stored; the store's own
+        // signed address takes no HEAD, so the redirect itself is the answer. The size comes with
+        // the download
+        val there = withRetry {
+            val request = Request.Builder().url(url).head().build()
+            noRedirects.newCall(request).execute().use { response ->
+                when {
+                    response.isRedirect || response.isSuccessful -> true
+                    // The release is there, its installer not yet: the next check finds it
+                    response.code == 404 -> false
+                    else -> throw IOException("GitHub's download answered ${response.code}")
+                }
+            }
+        }
+        if (!there) return null
+        return Release(
+            tag = tag,
+            page = "$WEB/$REPOSITORY/releases/tag/$tag",
+            assets = listOf(Asset(name = name, downloadUrl = url)),
+        )
+    }
+
+    // GitHub doesn't list releases in date order, so the newest tags are found first and then
+    // their releases
+    private fun fromApi(installed: String?): Release? {
+        val tags =
+            get("git/matching-refs/tags/$TAG_PREFIX")
+                ?.let { json.decodeFromString<List<Ref>>(it) }
+                .orEmpty()
+                .map { it.ref.removePrefix("refs/tags/") }
+                .filter { installed != null && compareVersions(versionOf(it), installed) > 0 }
+                .sortedWith { a, b -> compareVersions(versionOf(b), versionOf(a)) }
+        // The newest release may still be getting its installer, so the one before it will do
+        // until then
+        return tags.take(TAGS_TO_TRY).firstNotNullOfOrNull { tag ->
+            get("releases/tags/$tag")
+                ?.let { json.decodeFromString<Release>(it) }
+                ?.takeIf { release ->
+                    !release.draft && release.assets.any { it.name.endsWith(".msi") }
+                }
+        }
+    }
+
+    // Once more after a dropped or timed-out connection
+    private fun <T> withRetry(block: () -> T): T =
+        try {
+            block()
+        } catch (e: SocketTimeoutException) {
+            block()
+        } catch (e: ConnectException) {
+            block()
         }
 
     /** A page of GitHub's API for the repository, or null when it isn't there. */
@@ -85,11 +162,41 @@ class Updates {
                 .url("https://api.github.com/repos/$REPOSITORY/$path")
                 .header("Accept", "application/vnd.github+json")
                 .build()
-        return client.newCall(request).execute().use { response ->
-            // 409 is a repository with nothing in it yet
-            if (response.code == 404 || response.code == 409) return@use null
-            check(response.isSuccessful) { "GitHub answered ${response.code}" }
-            response.body.string()
+        return try {
+            client.newCall(request).execute().use { response ->
+                // 409 is a repository with nothing in it yet
+                if (response.code == 404 || response.code == 409) return@use null
+                if (
+                    (response.code == 403 || response.code == 429) &&
+                        response.header("X-RateLimit-Remaining") == "0"
+                ) {
+                    val reset = response.header("X-RateLimit-Reset")?.toLongOrNull()
+                    val until = reset?.let {
+                        " until " +
+                            DateTimeFormatter.ofPattern("HH:mm")
+                                .format(Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()))
+                    }
+                    throw UpdateCheckFailed(
+                        "GitHub's limit of checks from this network is used up${until.orEmpty()}"
+                    )
+                }
+                if (!response.isSuccessful) {
+                    throw UpdateCheckFailed("GitHub answered ${response.code}")
+                }
+                response.body.string()
+            }
+        } catch (e: UpdateCheckFailed) {
+            throw e
+        } catch (e: SocketTimeoutException) {
+            throw UpdateCheckFailed("GitHub took too long to answer")
+        } catch (e: UnknownHostException) {
+            throw UpdateCheckFailed("GitHub's address couldn't be looked up: check the connection")
+        } catch (e: SSLException) {
+            throw UpdateCheckFailed("The secure connection to GitHub failed (${e.message})")
+        } catch (e: IOException) {
+            throw UpdateCheckFailed(
+                "Couldn't reach GitHub (${e.message ?: e.javaClass.simpleName})"
+            )
         }
     }
 
@@ -155,6 +262,9 @@ class Updates {
         private const val REPOSITORY = "JustSomecmd/Winchivist"
         private const val TAG_PREFIX = "v"
         private const val TAGS_TO_TRY = 3
+        private const val WEB = "https://github.com"
+        private val LATEST_TAG =
+            Regex("""https://github\.com/${Regex.escape(REPOSITORY)}/releases/tag/(v[0-9.]+)""")
 
         private fun versionOf(tag: String): String = tag.removePrefix(TAG_PREFIX)
 

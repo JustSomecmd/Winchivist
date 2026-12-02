@@ -58,6 +58,7 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.StartWithWindows
+import dev.jdtech.tubedroid.desktop.UpdateCheckFailed
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
 import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
 import dev.jdtech.tubedroid.desktop.jellyfin.Languages
@@ -1334,6 +1335,8 @@ private fun UpdateCheck() {
                             }
                         } catch (e: CancellationException) {
                             throw e
+                        } catch (e: UpdateCheckFailed) {
+                            e.message ?: "Couldn't reach GitHub"
                         } catch (e: Exception) {
                             "Couldn't reach GitHub"
                         }
