@@ -3,6 +3,7 @@ package dev.jdtech.tubedroid.desktop.jellyfin
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylistSessionStore
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylistSessionSync
 import dev.jdtech.tubedroid.desktop.AppSettings
+import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.player.StreamQuality
 import java.net.InetAddress
 import java.time.LocalDateTime
@@ -67,7 +68,7 @@ import org.jellyfin.sdk.model.api.UpdateUserItemDataDto
  * Jellyfin, through its own Kotlin library, as the phone app uses it. Signing in keeps the server,
  * the user and an access token in the settings; the password isn't kept.
  */
-class JellyfinClient(private val settings: AppSettings) {
+class JellyfinClient(private val settings: AppSettings, private val links: Links? = null) {
     private val jellyfin = createJellyfin {
         clientInfo = ClientInfo(name = "Winchivist", version = appVersion())
         deviceInfo = DeviceInfo(id = settings.deviceId, name = computerName())
@@ -481,8 +482,9 @@ class JellyfinClient(private val settings: AppSettings) {
         }
 
     /**
-     * The Jellyfin episode of a TubeArchivist video, found as the phone app finds it: by its title,
-     * or else among its channel's episodes. Null when Jellyfin doesn't have it (yet).
+     * The Jellyfin episode of a TubeArchivist video, from the coordinator's link table where it can
+     * answer, or else found as the phone app finds it: by its title, or else among its channel's
+     * episodes. Null when Jellyfin doesn't have it (yet).
      */
     suspend fun taEpisodeId(
         videoId: String,
@@ -493,6 +495,12 @@ class JellyfinClient(private val settings: AppSettings) {
         withContext(Dispatchers.IO) {
             taEpisodes[videoId]?.let {
                 return@withContext it
+            }
+            // The coordinator's link table, once it has read Jellyfin whole
+            links?.one(Links.Needs.JELLYFIN, youtubeId = videoId)?.let { linked ->
+                val id = linked.link?.jellyfinFromTa?.id?.let { Links.jellyfinId(it) }
+                if (id != null) taEpisodes[videoId] = id
+                return@withContext id
             }
             val term = title.trim().take(TA_SEARCH_LENGTH)
             if (term.isNotEmpty()) {

@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiDownloader
@@ -21,10 +22,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 class AppGraph(val settings: AppSettings) {
     val api = TaApi(settings)
-    val jellyfin = JellyfinClient(settings)
-    val jrwi = JrwiRepository(JrwiApi(settings.jrwi), jellyfin, api)
     /** The media coordinator, when one is set up in Settings. */
     val coordinator = Coordinator(settings.coordinator)
+    /** The coordinator's link table, asked in place of Winchivist's own lookups where it can be. */
+    val links = Links(coordinator)
+    val jellyfin = JellyfinClient(settings, links)
+    val jrwi = JrwiRepository(JrwiApi(settings.jrwi), jellyfin, api, links)
     /** What the coordinator and the archiver tell by themselves, once started by the app. */
     val live = LiveUpdates(this)
     val downloads =

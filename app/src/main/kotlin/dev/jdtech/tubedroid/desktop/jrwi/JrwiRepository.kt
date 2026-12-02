@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.jdtech.jellyfin.coordinator.CoordinatorJellyfinLink
+import dev.jdtech.jellyfin.coordinator.CoordinatorJrwiLink
 import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiItem
@@ -13,6 +15,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiTranscript
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.HeldSave
 import dev.jdtech.tubedroid.desktop.KeptPages
+import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import java.io.IOException
@@ -47,6 +50,7 @@ class JrwiRepository(
     val api: JrwiApi,
     private val jellyfin: JellyfinClient,
     private val ta: TaApi,
+    private val links: Links? = null,
 ) {
     private val client =
         OkHttpClient.Builder()
@@ -464,6 +468,15 @@ class JrwiRepository(
         episodeIds[video.postId]?.let {
             return it
         }
+        // The coordinator's link table, once it has read Jellyfin whole
+        links?.one(Links.Needs.JELLYFIN, jrwiPost = video.postId)?.let { linked ->
+            val id = linked.link?.jellyfinFromJrwi?.id?.let { Links.jellyfinId(it) }
+            if (id != null) {
+                episodeIds[video.postId] = id
+                postIds[id] = video.postId
+            }
+            return id
+        }
         return try {
             val showName = showName(item.show)
             val shows = jellyfin.seriesNamed(showName.trim().take(SEARCH_LENGTH))
@@ -495,7 +508,7 @@ class JrwiRepository(
         return try {
             val postId =
                 postIds[itemId]
-                    ?: (known ?: jellyfin.item(itemId)).jrwiPostId()?.also {
+                    ?: (known?.jrwiPostId() ?: linkedPost(itemId, known))?.also {
                         postIds[itemId] = it
                         episodeIds[it] = itemId
                     }
@@ -506,6 +519,19 @@ class JrwiRepository(
         } catch (_: Exception) {
             null
         }
+    }
+
+    // The archive's post of a Jellyfin item: from the item when it's at hand, else from the
+    // coordinator's link table, else from Jellyfin
+    private suspend fun linkedPost(itemId: UUID, known: BaseItemDto?): Long? {
+        if (known != null) return null
+        links?.one(Links.Needs.JELLYFIN, jellyfinId = Links.jellyfinId(itemId))?.let { linked ->
+            return linked.link
+                ?.jellyfin
+                ?.firstOrNull { it.source == CoordinatorJellyfinLink.SOURCE_JRWI }
+                ?.jrwiPost
+        }
+        return jellyfin.item(itemId).jrwiPostId()
     }
 
     /** Jellyfin's copy of the item's archived video, when it was looked up before. */
@@ -520,6 +546,11 @@ class JrwiRepository(
     suspend fun matchYoutube(youtubeId: String): JrwiMatch? {
         if (!api.isConfigured) return null
         return try {
+            // The coordinator's link table, once it has read the archive whole: most of
+            // TubeArchivist's videos aren't the archive's, and that's then known without asking it
+            links?.one(Links.Needs.JRWI, youtubeId = youtubeId)?.let { linked ->
+                return linkedMatch(youtubeId, linked.link?.jrwi ?: return null)
+            }
             val items = api.search(youtubeId = youtubeId, pageSize = 5).items
             val own = items.firstOrNull { it.video?.youtubeId == youtubeId }
             when {
@@ -537,6 +568,18 @@ class JrwiRepository(
             // Without the archive, a video on this PC is still the episode it was downloaded as
             val episode = kept?.takeIf { it.unreachable(e) }?.episodeOfVideo(youtubeId)
             episode?.let { JrwiMatch(it, it.transcriptPost(audio = false)) }
+        }
+    }
+
+    // What the archive has for a YouTube video the link table puts in [jrwi], as matchYoutube says
+    private suspend fun linkedMatch(youtubeId: String, jrwi: CoordinatorJrwiLink): JrwiMatch? {
+        val upload = jrwi.posts.firstOrNull { it.youtubeId == youtubeId }
+        val item = api.getItem(upload?.postId ?: jrwi.posts.firstOrNull()?.postId ?: return null)
+        return when {
+            item.video?.youtubeId == youtubeId ->
+                JrwiMatch(item, item.transcriptPost(audio = false))
+            item.transcript && upload != null -> JrwiMatch(null, upload.postId)
+            else -> null
         }
     }
 

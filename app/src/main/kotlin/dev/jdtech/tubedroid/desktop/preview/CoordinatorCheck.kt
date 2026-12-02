@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
 import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
+import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
 import java.net.InetSocketAddress
 import java.util.Collections
@@ -129,7 +130,7 @@ private fun server(handle: (HttpExchange) -> Unit): HttpServer {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext("/") { exchange ->
         try {
-            exchange.requestBody.readBytes()
+            exchange.setAttribute("body", exchange.requestBody.readBytes().decodeToString())
             handle(exchange)
         } finally {
             exchange.close()
@@ -162,4 +163,88 @@ private suspend inline fun <reified T : Throwable> expectThrows(
 
 private inline fun expect(holds: Boolean, what: () -> String) {
     check(holds) { "Coordinator check: expected that ${what()}" }
+}
+
+/**
+ * Tries the coordinator's link table (v0.3) as Winchivist asks it: an answer counts only once the
+ * coordinator has read the server it's about whole, a link nobody has is known as missing, and a
+ * coordinator without `links` or out of reach leaves the lookup to Winchivist.
+ */
+internal suspend fun checkLinks() {
+    var jellyfinRead: String? = null
+    var features = """["links"]"""
+    val asked = Collections.synchronizedList(mutableListOf<String>())
+    val coordinator = server { exchange ->
+        val path = exchange.requestURI.path
+        when {
+            exchange.requestHeaders.getFirst("Authorization") != "Bearer $APP_TOKEN" ->
+                answer(exchange, 401, """{"error": "bad token", "code": "bad_token"}""")
+            path == "/api/ping" ->
+                answer(
+                    exchange,
+                    200,
+                    """{"name": "media-coordinator", "version": "0.7.0", "contract": "0.3",
+                        "features": $features}""",
+                )
+            path == "/api/links" -> {
+                val body = exchange.getAttribute("body") as String
+                asked += body
+                val link =
+                    if ("TAonly" in body) {
+                        """{"for": {"youtube_id": "TAonly0001a"}, "youtube_id": "TAonly0001a",
+                            "tubearchivist": {"youtube_id": "TAonly0001a"}, "jellyfin": [
+                            {"id": "8f2c1e2d3c4b4a5f9e8d7c6b5a493827", "type": "Episode",
+                             "source": "tubearchivist", "youtube_id": "TAonly0001a"}]}"""
+                    } else {
+                        """{"for": {"jrwi_post": 298}, "youtube_id": null, "jellyfin": []}"""
+                    }
+                answer(
+                    exchange,
+                    200,
+                    """{"links": [$link], "indexed": {"jellyfin": ${jellyfinRead?.let { "\"$it\"" }},
+                        "jrwi": "2026-12-02T08:40:05+00:00"}}""",
+                )
+            }
+            else -> answer(exchange, 404, "{}")
+        }
+    }
+    try {
+        val links =
+            Links(Coordinator(Config("http://127.0.0.1:${coordinator.address.port}", APP_TOKEN)))
+        expect(links.one(Links.Needs.JELLYFIN, youtubeId = "TAonly0001a") == null) {
+            "Winchivist looks Jellyfin up itself while the coordinator hasn't read it whole"
+        }
+        jellyfinRead = "2026-12-02T08:40:00+00:00"
+        val found = links.one(Links.Needs.JELLYFIN, youtubeId = "TAonly0001a")?.link
+        expect(
+            found?.jellyfinFromTa?.id?.let { Links.jellyfinId(it) }.toString() ==
+                "8f2c1e2d-3c4b-4a5f-9e8d-7c6b5a493827"
+        ) {
+            "TubeArchivist's copy on Jellyfin is read from the link, and it was $found"
+        }
+        expect("youtube_ids" in asked.last() && "TAonly0001a" in asked.last()) {
+            "the YouTube ID is asked as POST /api/links, and it went as ${asked.last()}"
+        }
+        val none = links.one(Links.Needs.JRWI, jrwiPost = 298)
+        expect(none != null && none.link == null) {
+            "a link no server has is known as missing, without a lookup of Winchivist's own"
+        }
+        features = """["events"]"""
+        val without =
+            Links(Coordinator(Config("http://127.0.0.1:${coordinator.address.port}", APP_TOKEN)))
+        expect(without.one(Links.Needs.JRWI, jrwiPost = 298) == null) {
+            "a coordinator without links leaves the lookup to Winchivist"
+        }
+        val away = Links(Coordinator(Config("http://127.0.0.1:9", APP_TOKEN)))
+        expect(away.one(Links.Needs.JRWI, jrwiPost = 298) == null) {
+            "a coordinator out of reach leaves the lookup to Winchivist"
+        }
+        expect(Links.jellyfinId("not-an-id") == null) { "only a Jellyfin ID is read as one" }
+    } finally {
+        coordinator.stop(0)
+    }
+    println(
+        "Links check passed: TubeArchivist's copy on Jellyfin from the table, a missing link, and " +
+            "Winchivist's own lookup while Jellyfin isn't read, without links or out of reach"
+    )
 }
