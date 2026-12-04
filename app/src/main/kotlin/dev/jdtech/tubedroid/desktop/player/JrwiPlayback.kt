@@ -447,6 +447,7 @@ private fun serverSource(app: AppGraph, request: PlayerRequest): PlaybackSource 
                     request,
                     app.jellyfin,
                     app.pages,
+                    app.progress,
                 )
             if (linked) {
                 JrwiLinkedSource(plain, app.jrwi, resume) { play -> app.jrwi.matchYoutube(play.id) }
@@ -455,7 +456,7 @@ private fun serverSource(app: AppGraph, request: PlayerRequest): PlaybackSource 
             }
         }
         is PlayerRequest.Jellyfin -> {
-            val plain = JellyfinPlaybackSource(app.jellyfin, app.settings, request)
+            val plain = JellyfinPlaybackSource(app.jellyfin, app.settings, request, app.progress)
             if (linked) {
                 JrwiLinkedSource(plain, app.jrwi, resume) { play ->
                     app.jrwi.itemForEpisode(UUID.fromString(play.id))?.let { item ->

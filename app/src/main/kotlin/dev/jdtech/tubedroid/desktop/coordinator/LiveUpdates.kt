@@ -2,6 +2,7 @@ package dev.jdtech.tubedroid.desktop.coordinator
 
 import dev.jdtech.jellyfin.coordinator.CoordinatorApiException
 import dev.jdtech.jellyfin.coordinator.CoordinatorEvent
+import dev.jdtech.jellyfin.coordinator.CoordinatorProgress
 import dev.jdtech.jellyfin.coordinator.CoordinatorUpdate
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiStatus
@@ -48,12 +49,23 @@ class LiveUpdates(private val app: AppGraph) {
             extraBufferCapacity = BUFFER,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
+    private val progress =
+        MutableSharedFlow<CoordinatorProgress>(
+            extraBufferCapacity = BUFFER,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
     private val coordinatorHeld = MutableStateFlow(false)
     private val archiverHeld = MutableStateFlow(false)
     private val status = MutableStateFlow<JrwiStatus?>(null)
 
     /** The coordinator's events, in order, each once, as they come. */
     val coordinatorEvents: SharedFlow<CoordinatorEvent> = coordinator.asSharedFlow()
+
+    /**
+     * Each save of a place the coordinator keeps, from any device or player, as its stream tells
+     * them. Not sent again after a reconnection.
+     */
+    val coordinatorProgress: SharedFlow<CoordinatorProgress> = progress.asSharedFlow()
 
     /** Whether the coordinator's stream is held, so its events come as they happen. */
     val coordinatorLive: StateFlow<Boolean> = coordinatorHeld.asStateFlow()
@@ -166,6 +178,8 @@ class LiveUpdates(private val app: AppGraph) {
                     coordinator.emit(update.event)
                     settings.coordinatorLastEvent = "$place\n${update.event.id}"
                 }
+                // Another save of a place, from any device or player (v0.4)
+                is CoordinatorUpdate.Progress -> progress.emit(update.progress)
                 CoordinatorUpdate.Polling -> coordinatorHeld.value = false
             }
         }

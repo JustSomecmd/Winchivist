@@ -98,6 +98,7 @@ fun main(args: Array<String>) {
     val checks = BackgroundChecks(graph)
     // One stream from the coordinator and one from the archiver, for every page and tab
     graph.live.start()
+    graph.progress.start()
 
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)

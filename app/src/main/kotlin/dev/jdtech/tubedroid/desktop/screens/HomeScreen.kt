@@ -38,6 +38,7 @@ import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.Section
 import dev.jdtech.tubedroid.desktop.WatchHistory
+import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -74,6 +75,8 @@ class HomeModel(
     private val history: WatchHistory,
     private val jellyfin: JellyfinClient,
     private val scope: CoroutineScope,
+    /** The media coordinator's side of progress, when one is set up. */
+    private val sync: ProgressSync? = null,
 ) {
     var featured by mutableStateOf<List<TaChannel>>(emptyList())
         private set
@@ -259,11 +262,17 @@ class HomeModel(
     }
 
     /**
-     * When TubeArchivist's videos were last played on any device, as far as Jellyfin knows: the
-     * phone app plays them through Jellyfin, and this app tells Jellyfin when it plays one. Empty
-     * when not signed in to Jellyfin, or when it doesn't answer in time.
+     * When TubeArchivist's videos were last played on any device: from the coordinator's Continue
+     * watching where it keeps places, else as far as Jellyfin knows: the phone app plays them
+     * through Jellyfin, and this app tells Jellyfin when it plays one. Empty when not signed in to
+     * Jellyfin, or when it doesn't answer in time.
      */
     private suspend fun playedElsewhere(): Map<String, Long> {
+        // The coordinator keeps when each was played, on every device, once it keeps places
+        withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { sync?.lastPlayed() }
+            ?.let {
+                return it
+            }
         if (!jellyfin.isSignedIn) return emptyMap()
         return try {
             withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { jellyfin.taLastPlayed() } ?: emptyMap()
@@ -348,7 +357,9 @@ fun HomeScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model =
-        rememberPageModel("home") { scope -> HomeModel(app.api, app.history, app.jellyfin, scope) }
+        rememberPageModel("home") { scope ->
+            HomeModel(app.api, app.history, app.jellyfin, scope, app.progress)
+        }
     LaunchedEffect(Unit) { model.onShown() }
     val openPlaylist: (String) -> Unit = { navigator.open(Route.Playlist(it)) }
     Column(modifier = Modifier.fillMaxSize()) {

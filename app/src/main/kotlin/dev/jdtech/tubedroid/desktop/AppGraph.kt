@@ -8,6 +8,7 @@ import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
+import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiDownloader
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiRepository
@@ -26,10 +27,12 @@ class AppGraph(val settings: AppSettings) {
     val coordinator = Coordinator(settings.coordinator)
     /** The coordinator's link table, asked in place of Winchivist's own lookups where it can be. */
     val links = Links(coordinator)
-    val jellyfin = JellyfinClient(settings, links)
-    val jrwi = JrwiRepository(JrwiApi(settings.jrwi), jellyfin, api, links)
     /** What the coordinator and the archiver tell by themselves, once started by the app. */
     val live = LiveUpdates(this)
+    /** The coordinator's side of progress: saves, who writes them, and the comparison. */
+    val progress = ProgressSync(coordinator, live, appDataFolder())
+    val jellyfin = JellyfinClient(settings, links)
+    val jrwi = JrwiRepository(JrwiApi(settings.jrwi), jellyfin, api, links, progress)
     val downloads =
         Downloads(settings, api) { address ->
             // The archiver's token goes with a file only when the address is the archiver's own

@@ -158,6 +158,7 @@ private fun render(args: Array<String>) {
         checkCoordinator()
         checkCoordinatorNotices()
         checkLinks()
+        checkProgress()
         checkThroughShow(
             graph,
             fromPlaylist =

@@ -1,5 +1,6 @@
 package dev.jdtech.tubedroid.desktop.player
 
+import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget
 import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
@@ -9,8 +10,11 @@ import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.KeptPages
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.WatchHistory
+import dev.jdtech.tubedroid.desktop.coordinator.Links
+import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jellyfin.Languages
+import dev.jdtech.tubedroid.desktop.jellyfin.tubeArchivistId
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -205,7 +209,15 @@ internal class TaPlaybackSource(
     private val jellyfin: JellyfinClient? = null,
     /** What's kept on this PC, which stands in while TubeArchivist can't be reached. */
     private val pages: KeptPages? = null,
+    /** The media coordinator's side of progress, when one is set up. */
+    private val sync: ProgressSync? = null,
 ) : PlaybackSource {
+    // This player's own ID, as its saves to the coordinator name it
+    private val player = sync?.newPlayer()
+
+    // When the coordinator last kept this player's save of each video
+    private val kept = ConcurrentHashMap<String, String>()
+
     private var playlist: List<TaVideo> = emptyList()
     private var name = ""
     // The channel of each video played, for finding the video in Jellyfin
@@ -241,6 +253,8 @@ internal class TaPlaybackSource(
     override var loop = false
 
     override suspend fun first(): PlayItem {
+        // Whether the coordinator writes places itself now, asked again as each player opens
+        sync?.coordinatorWrites(fresh = true)
         val video = video(request.videoId)
         request.playlistId?.let { id ->
             runCatching { api.loadPlaylist(id) }
@@ -263,8 +277,46 @@ internal class TaPlaybackSource(
     override suspend fun started(item: PlayItem, report: PlaybackReport) {
         history.played(item.id)
         request.playlistId?.let { history.updatePlaylist(it, playlistName, item.id) }
+        // The coordinator keeps when each was played, once it writes places itself
+        if (!writesHere()) return
         val episode = jellyfinEpisode(item) ?: return
         jellyfin?.notePlayedNow(episode)
+    }
+
+    // Whether this PC writes places and marks to TubeArchivist and Jellyfin, or leaves that to the
+    // coordinator, which does once its progress_writes is on
+    private suspend fun writesHere(): Boolean = sync?.coordinatorWrites() != true
+
+    // The place goes to the coordinator too, which keeps it with this player's ID
+    private suspend fun toCoordinator(
+        item: PlayItem,
+        seconds: Double,
+        duration: Double?,
+        finished: Boolean?,
+    ) {
+        val sync = sync ?: return
+        sync
+            .save(
+                youtubeId = item.id,
+                position = seconds,
+                duration = duration,
+                player = player,
+                finished = finished,
+            )
+            ?.updatedAt
+            ?.let { kept[item.id] = it }
+    }
+
+    // Each write to TubeArchivist or Jellyfin, for the coordinator's comparison
+    private fun wrote(
+        target: String,
+        id: String,
+        position: Double?,
+        watched: Boolean?,
+        played: String? = null,
+        error: Throwable? = null,
+    ) {
+        sync?.wrote(target, id, position, watched, player, played, error)
     }
 
     /** Jellyfin's copy of the video, or null when not signed in to Jellyfin or it has none. */
@@ -301,12 +353,23 @@ internal class TaPlaybackSource(
     }
 
     override suspend fun progress(item: PlayItem, report: PlaybackReport) {
-        try {
-            api.postProgress(item.id, report.seconds)
-        } catch (e: IOException) {
-            // The place waits on this PC until TubeArchivist can be told
-            pages?.takeIf { it.unreachable(e) }?.holdPlace(item.id, report.seconds)
-            throw e
+        toCoordinator(item, report.seconds, report.duration, finished = null)
+        if (writesHere()) {
+            try {
+                api.postProgress(item.id, report.seconds)
+                wrote(CoordinatorWriteTarget.TUBEARCHIVIST, item.id, report.seconds, null)
+            } catch (e: IOException) {
+                wrote(
+                    CoordinatorWriteTarget.TUBEARCHIVIST,
+                    item.id,
+                    report.seconds,
+                    null,
+                    error = e,
+                )
+                // The place waits on this PC until TubeArchivist can be told
+                pages?.takeIf { it.unreachable(e) }?.holdPlace(item.id, report.seconds)
+                throw e
+            }
         }
         told[item.id] = report.seconds
         val pages = pages ?: return
@@ -320,6 +383,14 @@ internal class TaPlaybackSource(
      * save shows as a place away from the one this player last told it.
      */
     override suspend fun newerPlace(item: PlayItem): Double? {
+        // The coordinator knows which device and tab saved each place, and when
+        val sync = sync
+        if (sync != null && player != null && sync.keeps()) {
+            val newer = sync.newer(item.id, null, player, kept[item.id]) ?: return null
+            kept[item.id] = newer.updatedAt ?: return null
+            val place = newer.position ?: return null
+            return place.takeIf { !newer.finished && it > 0 }
+        }
         val mine = told[item.id] ?: return null
         val player = api.getVideo(item.id).player ?: return null
         val theirs = player.position ?: return null
@@ -332,25 +403,51 @@ internal class TaPlaybackSource(
     /** Where it was left goes to Jellyfin's copy too, as it does when the phone app plays it. */
     override suspend fun stopped(item: PlayItem, report: PlaybackReport) {
         progress(item, report.copy(paused = true))
+        if (!writesHere()) return
         val episode = jellyfinEpisode(item) ?: return
-        jellyfin?.setPosition(episode, report.seconds)
+        val id = Links.jellyfinId(episode)
+        try {
+            jellyfin?.setPosition(episode, report.seconds)
+            wrote(CoordinatorWriteTarget.JELLYFIN, id, report.seconds, null, played = item.id)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            wrote(CoordinatorWriteTarget.JELLYFIN, id, report.seconds, null, item.id, e)
+            throw e
+        }
     }
 
     override suspend fun ended(item: PlayItem) {
-        try {
-            api.setWatched(item.id, true)
+        toCoordinator(item, 0.0, null, finished = true)
+        if (writesHere()) {
+            try {
+                api.setWatched(item.id, true)
+                wrote(CoordinatorWriteTarget.TUBEARCHIVIST, item.id, null, true)
+                pages?.placeTaken(item.id, seconds = 0.0, watched = true)
+            } catch (e: IOException) {
+                wrote(CoordinatorWriteTarget.TUBEARCHIVIST, item.id, null, true, error = e)
+                // That it's watched waits on this PC until TubeArchivist can be told
+                val kept = pages?.takeIf { it.unreachable(e) } ?: throw e
+                kept.holdWatched(item.id, watched = true)
+            }
+            // Jellyfin's copy is watched too; a playlist carries on whether or not Jellyfin answers
+            try {
+                jellyfinEpisode(item)?.let { episode ->
+                    val id = Links.jellyfinId(episode)
+                    try {
+                        jellyfin?.setPlayed(episode, true)
+                        wrote(CoordinatorWriteTarget.JELLYFIN, id, null, true, played = item.id)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        wrote(CoordinatorWriteTarget.JELLYFIN, id, null, true, item.id, e)
+                        throw e
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {}
+        } else {
             pages?.placeTaken(item.id, seconds = 0.0, watched = true)
-        } catch (e: IOException) {
-            // That it's watched waits on this PC until TubeArchivist can be told
-            val kept = pages?.takeIf { it.unreachable(e) } ?: throw e
-            kept.holdWatched(item.id, watched = true)
         }
-        // Jellyfin's copy is watched too; a playlist carries on whether or not Jellyfin answers
-        try {
-            jellyfinEpisode(item)?.let { jellyfin?.setPlayed(it, true) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {}
         // The playlist carries on from the next video next time, and is done after its last
         val playlistId = request.playlistId ?: return
         if (playlist.isEmpty()) return
@@ -423,8 +520,16 @@ internal class JellyfinPlaybackSource(
     private val client: JellyfinClient,
     private val settings: AppSettings,
     private val request: PlayerRequest.Jellyfin,
+    /** The media coordinator's side of progress, when one is set up. */
+    private val sync: ProgressSync? = null,
 ) : PlaybackSource {
     private val items = mutableMapOf<String, BaseItemDto>()
+
+    // This player's own ID, as its saves to the coordinator name it
+    private val player = sync?.newPlayer()
+
+    // When the coordinator last kept this player's save of each item
+    private val kept = ConcurrentHashMap<String, String>()
 
     override val hasQualities: Boolean
         get() = true
@@ -447,6 +552,8 @@ internal class JellyfinPlaybackSource(
     private val playing = mutableMapOf<String, Playing>()
 
     override suspend fun first(): PlayItem {
+        // Whether the coordinator writes places itself now, asked again as each player opens
+        sync?.coordinatorWrites(fresh = true)
         val item = client.item(UUID.fromString(request.itemId))
         return item.toPlayItem(fromStart = request.fromStart, startAt = request.startSeconds)
     }
@@ -479,14 +586,77 @@ internal class JellyfinPlaybackSource(
         client.reportStart(state(item, report))
     }
 
+    // Jellyfin's play session is told as before, which its converted streams need; the place goes
+    // to the coordinator too
     override suspend fun progress(item: PlayItem, report: PlaybackReport) {
-        client.reportProgress(state(item, report))
+        toCoordinator(item, report.seconds, report.duration, finished = null)
+        reported(item, report.seconds) { client.reportProgress(state(item, report)) }
         told[item.id] = report.seconds
     }
 
     override suspend fun stopped(item: PlayItem, report: PlaybackReport) {
-        client.reportStop(state(item, report))
+        toCoordinator(item, report.seconds, report.duration, finished = null)
+        reported(item, report.seconds) { client.reportStop(state(item, report)) }
         told[item.id] = report.seconds
+    }
+
+    private suspend fun toCoordinator(
+        item: PlayItem,
+        seconds: Double,
+        duration: Double?,
+        finished: Boolean?,
+    ) {
+        val sync = sync ?: return
+        sync
+            .save(
+                jellyfinId = UUID.fromString(item.id),
+                position = seconds,
+                duration = duration,
+                player = player,
+                finished = finished,
+            )
+            ?.updatedAt
+            ?.let { kept[item.id] = it }
+    }
+
+    /**
+     * What a TubeArchivist video or a JRWI episode in Jellyfin is, for the coordinator's
+     * comparison; null for Jellyfin's own movies and episodes, whose places the coordinator only
+     * keeps.
+     */
+    private fun copyOf(item: PlayItem): String? =
+        items[item.id]?.tubeArchivistId()
+            ?: item.jrwi?.let { (it.video?.postId ?: it.id).toString() }
+
+    // A write that carries a place of a TubeArchivist video or a JRWI episode, reported as such
+    private suspend fun reported(
+        item: PlayItem,
+        seconds: Double?,
+        watched: Boolean? = null,
+        write: suspend () -> Unit,
+    ) {
+        val played = copyOf(item)
+        val id = Links.jellyfinId(UUID.fromString(item.id))
+        try {
+            write()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (played != null) {
+                sync?.wrote(
+                    CoordinatorWriteTarget.JELLYFIN,
+                    id,
+                    seconds,
+                    watched,
+                    player,
+                    played,
+                    e,
+                )
+            }
+            throw e
+        }
+        if (played != null) {
+            sync?.wrote(CoordinatorWriteTarget.JELLYFIN, id, seconds, watched, player, played)
+        }
     }
 
     // Where this player last told Jellyfin each item was, once it took it
@@ -498,6 +668,17 @@ internal class JellyfinPlaybackSource(
      * barely begun.
      */
     override suspend fun newerPlace(item: PlayItem): Double? {
+        // The coordinator knows which device and tab saved each place, and when
+        val sync = sync
+        if (sync != null && player != null && sync.keeps()) {
+            val youtubeId = items[item.id]?.tubeArchivistId()
+            val newer =
+                sync.newer(youtubeId, UUID.fromString(item.id), player, kept[item.id])
+                    ?: return null
+            kept[item.id] = newer.updatedAt ?: return null
+            val place = newer.position ?: return null
+            return place.takeIf { !newer.finished && it > 0 }
+        }
         val mine = told[item.id] ?: return null
         val userData = client.item(UUID.fromString(item.id)).userData ?: return null
         val theirs = JellyfinClient.seconds(userData.playbackPositionTicks)
@@ -507,7 +688,11 @@ internal class JellyfinPlaybackSource(
     }
 
     override suspend fun ended(item: PlayItem) {
-        client.setPlayed(UUID.fromString(item.id), true)
+        toCoordinator(item, 0.0, null, finished = true)
+        // A TubeArchivist video's or a JRWI episode's mark is the coordinator's to write once its
+        // progress_writes is on; Jellyfin's own items keep theirs here
+        if (copyOf(item) != null && sync?.coordinatorWrites() == true) return
+        reported(item, null, watched = true) { client.setPlayed(UUID.fromString(item.id), true) }
     }
 
     /** What's playing, with mpv's tracks put back into Jellyfin's numbers. */

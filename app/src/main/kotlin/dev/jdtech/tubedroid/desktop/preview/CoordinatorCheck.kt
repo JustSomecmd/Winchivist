@@ -4,12 +4,18 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
 import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
+import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
+import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
+import java.io.File
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Tries the coordinator's client for real against made-up servers on this computer, as the contract
@@ -246,5 +252,115 @@ internal suspend fun checkLinks() {
     println(
         "Links check passed: TubeArchivist's copy on Jellyfin from the table, a missing link, and " +
             "Winchivist's own lookup while Jellyfin isn't read, without links or out of reach"
+    )
+}
+
+/**
+ * Tries the coordinator's side of progress (v0.4 to v0.6) as the players use it: saves go with the
+ * player's ID, Winchivist's own writes are reported while the coordinator compares and not once it
+ * writes itself, another tab's newer save is told apart from this player's own, and a save the
+ * coordinator couldn't take waits on this PC with its time and goes later.
+ */
+internal suspend fun checkProgress() {
+    val writes = AtomicReference("log")
+    val down = AtomicBoolean(false)
+    val saves = Collections.synchronizedList(mutableListOf<String>())
+    val reported = Collections.synchronizedList(mutableListOf<String>())
+    val coordinator = server { exchange ->
+        val path = exchange.requestURI.path
+        val body = exchange.getAttribute("body") as String
+        when {
+            down.get() -> exchange.close()
+            exchange.requestHeaders.getFirst("Authorization") != "Bearer $APP_TOKEN" ->
+                answer(exchange, 401, """{"error": "bad token", "code": "bad_token"}""")
+            path == "/api/ping" ->
+                answer(
+                    exchange,
+                    200,
+                    """{"name": "media-coordinator", "version": "0.8.2", "contract": "0.6",
+                        "features": ["progress", "progress_compare"],
+                        "progress_writes": "${writes.get()}"}""",
+                )
+            path == "/api/progress" && exchange.requestMethod == "PUT" -> {
+                saves += body
+                answer(
+                    exchange,
+                    200,
+                    """{"youtube_id": "TAonly0001a", "position": 120.0,
+                        "updated_at": "2026-12-04T10:00:00+00:00", "player": "mine"}""",
+                )
+            }
+            path == "/api/progress" ->
+                answer(
+                    exchange,
+                    200,
+                    """{"progress": [{"youtube_id": "TAonly0001a", "position": 300.0,
+                        "updated_at": "2026-12-04T10:05:00+00:00", "device": "Pixel",
+                        "player": "other"}]}""",
+                )
+            path == "/api/progress/writes" -> {
+                reported += body
+                answer(exchange, 200, """{"kept": 1}""")
+            }
+            else -> answer(exchange, 404, "{}")
+        }
+    }
+    val folder = Files.createTempDirectory("progress-check").toFile()
+    try {
+        val sync =
+            ProgressSync(
+                Coordinator(Config("http://127.0.0.1:${coordinator.address.port}", APP_TOKEN)),
+                null,
+                folder,
+            )
+        expect(sync.keeps() && !sync.coordinatorWrites(fresh = true)) {
+            "the coordinator keeps places and leaves writing them to the apps in log"
+        }
+        val kept = sync.save(youtubeId = "TAonly0001a", position = 120.0, player = "mine")
+        expect(kept?.updatedAt == "2026-12-04T10:00:00+00:00") { "a save gives back what's kept" }
+        expect("\"player\":\"mine\"" in saves.last() && "updated_at" !in saves.last()) {
+            "a save goes with the player's ID and the coordinator's clock, as ${saves.last()}"
+        }
+
+        sync.wrote(CoordinatorWriteTarget.TUBEARCHIVIST, "TAonly0001a", 120.0, null, "mine")
+        sync.sendWaiting()
+        expect(reported.size == 1 && "\"target\":\"tubearchivist\"" in reported.single()) {
+            "Winchivist's own write is reported for the comparison, as $reported"
+        }
+
+        val newer = sync.newer("TAonly0001a", null, "mine", "2026-12-04T10:00:00+00:00")
+        expect(newer?.position == 300.0) { "another device's later save counts as newer" }
+        expect(sync.newer("TAonly0001a", null, "other", "2026-12-04T10:00:00+00:00") == null) {
+            "the player's own save isn't another device's"
+        }
+        expect(sync.newer("TAonly0001a", null, "mine", "2026-12-04T10:06:00+00:00") == null) {
+            "a save older than this player's own isn't newer"
+        }
+
+        down.set(true)
+        sync.save(youtubeId = "TAonly0001a", position = 150.0, player = "mine")
+        val held = File(folder, "coordinator-held.json")
+        expect(held.isFile && "updatedAt" in held.readText()) {
+            "a save the coordinator couldn't take waits on this PC with when it was made"
+        }
+        down.set(false)
+        val before = saves.size
+        sync.sendWaiting()
+        expect(saves.size == before + 1 && "\"updated_at\"" in saves.last() && !held.exists()) {
+            "what waited goes with its own time once the coordinator is back"
+        }
+
+        writes.set("on")
+        expect(sync.coordinatorWrites(fresh = true)) { "at on, the coordinator writes places" }
+        sync.wrote(CoordinatorWriteTarget.JELLYFIN, "8f2c", 10.0, null, "mine")
+        sync.sendWaiting()
+        expect(reported.size == 1) { "nothing is reported once the coordinator writes itself" }
+    } finally {
+        coordinator.stop(0)
+        folder.deleteRecursively()
+    }
+    println(
+        "Progress check passed: saves with the player, writes reported in log and not at on, " +
+            "another tab's newer save, and a save held while the coordinator was away"
     )
 }

@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.jdtech.jellyfin.coordinator.CoordinatorJellyfinLink
 import dev.jdtech.jellyfin.coordinator.CoordinatorJrwiLink
+import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget.JELLYFIN
+import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget.TUBEARCHIVIST
 import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiItem
@@ -16,6 +18,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.HeldSave
 import dev.jdtech.tubedroid.desktop.KeptPages
 import dev.jdtech.tubedroid.desktop.coordinator.Links
+import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import java.io.IOException
@@ -51,6 +54,8 @@ class JrwiRepository(
     private val jellyfin: JellyfinClient,
     private val ta: TaApi,
     private val links: Links? = null,
+    /** The coordinator's side of progress, which copies places itself once it writes them. */
+    private val sync: ProgressSync? = null,
 ) {
     private val client =
         OkHttpClient.Builder()
@@ -308,13 +313,41 @@ class JrwiRepository(
         saved[itemId] = taken
         kept?.noteProgress(itemId, taken)
         val video = item.video ?: return
+        // The coordinator copies the archive's mark itself once it writes places
+        if (sync?.coordinatorWrites() == true) return
         if (video.isYoutube) {
             val youtubeId = video.youtubeId ?: return
-            if (ta.isConfigured) ta.setWatched(youtubeId, watched)
+            if (ta.isConfigured) {
+                copied(TUBEARCHIVIST, youtubeId, null, watched, video.postId) {
+                    ta.setWatched(youtubeId, watched)
+                }
+            }
             return
         }
         val episodeId = episodeId(item) ?: return
-        jellyfin.setPlayed(episodeId, watched)
+        copied(JELLYFIN, Links.jellyfinId(episodeId), null, watched, video.postId) {
+            jellyfin.setPlayed(episodeId, watched)
+        }
+    }
+
+    // A JRWI place or mark copied to TubeArchivist or Jellyfin, reported for the coordinator's
+    // comparison
+    private suspend fun copied(
+        target: String,
+        id: String,
+        position: Double?,
+        watched: Boolean?,
+        postId: Long,
+        write: suspend () -> Unit,
+    ) {
+        try {
+            write()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            sync?.wrote(target, id, position, watched, null, postId.toString(), e)
+            throw e
+        }
+        sync?.wrote(target, id, position, watched, null, postId.toString())
     }
 
     /** Marks the video's own copy played, once the archive counts the episode as watched. */
@@ -326,16 +359,24 @@ class JrwiRepository(
     /** Hands a position, or watched, on to where the item's video is kept. */
     private suspend fun moveVideo(item: JrwiItem, videoSeconds: Double, finished: Boolean) {
         val video = item.video ?: return
+        // The coordinator copies the archive's places itself once it writes them
+        if (sync?.coordinatorWrites() == true) return
+        val place = videoSeconds.takeUnless { finished }
+        val mark = true.takeIf { finished }
         if (video.isYoutube) {
             val youtubeId = video.youtubeId ?: return
             if (!ta.isConfigured) return
-            if (finished) ta.setWatched(youtubeId, true)
-            else ta.postProgress(youtubeId, videoSeconds)
+            copied(TUBEARCHIVIST, youtubeId, place, mark, video.postId) {
+                if (finished) ta.setWatched(youtubeId, true)
+                else ta.postProgress(youtubeId, videoSeconds)
+            }
             return
         }
         val episodeId = episodeId(item) ?: return
-        if (finished) jellyfin.setPlayed(episodeId, true)
-        else jellyfin.setPosition(episodeId, videoSeconds)
+        copied(JELLYFIN, Links.jellyfinId(episodeId), place, mark, video.postId) {
+            if (finished) jellyfin.setPlayed(episodeId, true)
+            else jellyfin.setPosition(episodeId, videoSeconds)
+        }
     }
 
     /**

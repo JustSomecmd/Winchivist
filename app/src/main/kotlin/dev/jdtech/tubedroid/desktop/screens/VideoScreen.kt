@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget.TUBEARCHIVIST
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.jellyfin.tubearchivist.TaComment
@@ -58,6 +59,7 @@ import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
@@ -100,6 +102,8 @@ class VideoModel(
     private val pages: KeptPages,
     private val scope: CoroutineScope,
     val videoId: String,
+    /** The media coordinator's side of progress, when one is set up. */
+    private val sync: ProgressSync? = null,
 ) {
     var video by mutableStateOf<TaVideo?>(null)
         private set
@@ -161,8 +165,19 @@ class VideoModel(
     fun setWatched(watched: Boolean, onMessage: (String) -> Unit) {
         scope.launch {
             try {
+                // The coordinator keeps the mark too, and writes it itself once it writes places
+                sync?.save(youtubeId = videoId, position = 0.0, finished = watched)
                 try {
-                    api.setWatched(videoId, watched)
+                    if (sync?.coordinatorWrites() != true) {
+                        try {
+                            api.setWatched(videoId, watched)
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            sync?.wrote(TUBEARCHIVIST, videoId, null, watched, null, error = e)
+                            throw e
+                        }
+                        sync?.wrote(TUBEARCHIVIST, videoId, null, watched, null)
+                    }
                     pages.placeTaken(videoId, if (watched) 0.0 else null, watched)
                 } catch (e: IOException) {
                     // On a page from this PC, it waits here until TubeArchivist can be told
@@ -247,7 +262,9 @@ fun VideoScreen(videoId: String, playlistId: String?) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model =
-        rememberPageModel("video") { scope -> VideoModel(app.api, app.pages, scope, videoId) }
+        rememberPageModel("video") { scope ->
+            VideoModel(app.api, app.pages, scope, videoId, app.progress)
+        }
     val canGoBack = LocalCanGoBack.current
     PageName(model.video?.title)
 
