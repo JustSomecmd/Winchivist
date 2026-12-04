@@ -262,17 +262,22 @@ class HomeModel(
     }
 
     /**
-     * When TubeArchivist's videos were last played on any device: from the coordinator's Continue
-     * watching where it keeps places, else as far as Jellyfin knows: the phone app plays them
-     * through Jellyfin, and this app tells Jellyfin when it plays one. Empty when not signed in to
-     * Jellyfin, or when it doesn't answer in time.
+     * When TubeArchivist's videos were last played on any device: the later of the coordinator's
+     * Continue watching, where it keeps places, and what Jellyfin knows: the phone app plays them
+     * through Jellyfin, and this app tells Jellyfin when it plays one. Empty when neither answers
+     * in time.
      */
     private suspend fun playedElsewhere(): Map<String, Long> {
-        // The coordinator keeps when each was played, on every device, once it keeps places
-        withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { sync?.lastPlayed() }
-            ?.let {
-                return it
-            }
+        // The coordinator knows only the saves sent to it since it keeps places, and not every
+        // way the phone plays a video, so Jellyfin's dates stay, the later of the two winning
+        val coordinator = withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { sync?.lastPlayed() }.orEmpty()
+        val jellyfin = jellyfinPlayed()
+        return (jellyfin.keys + coordinator.keys).associateWith { id ->
+            maxOf(jellyfin[id] ?: 0L, coordinator[id] ?: 0L)
+        }
+    }
+
+    private suspend fun jellyfinPlayed(): Map<String, Long> {
         if (!jellyfin.isSignedIn) return emptyMap()
         return try {
             withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { jellyfin.taLastPlayed() } ?: emptyMap()

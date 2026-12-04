@@ -385,11 +385,17 @@ internal class TaPlaybackSource(
     override suspend fun newerPlace(item: PlayItem): Double? {
         // The coordinator knows which device and tab saved each place, and when
         val sync = sync
+        // A save it doesn't have, such as the phone's of TubeArchivist's copy in Jellyfin, is
+        // still found in TubeArchivist below, which the apps write to until the coordinator does
         if (sync != null && player != null && sync.keeps()) {
-            val newer = sync.newer(item.id, null, player, kept[item.id]) ?: return null
-            kept[item.id] = newer.updatedAt ?: return null
-            val place = newer.position ?: return null
-            return place.takeIf { !newer.finished && it > 0 }
+            sync.newer(item.id, null, player, kept[item.id])?.let { newer ->
+                newer.updatedAt?.let { kept[item.id] = it }
+                val place = newer.position
+                if (place != null && !newer.finished && place > 0) {
+                    told[item.id] = place
+                    return place
+                }
+            }
         }
         val mine = told[item.id] ?: return null
         val player = api.getVideo(item.id).player ?: return null
@@ -670,14 +676,17 @@ internal class JellyfinPlaybackSource(
     override suspend fun newerPlace(item: PlayItem): Double? {
         // The coordinator knows which device and tab saved each place, and when
         val sync = sync
+        // What it doesn't have is still found in Jellyfin below
         if (sync != null && player != null && sync.keeps()) {
             val youtubeId = items[item.id]?.tubeArchivistId()
-            val newer =
-                sync.newer(youtubeId, UUID.fromString(item.id), player, kept[item.id])
-                    ?: return null
-            kept[item.id] = newer.updatedAt ?: return null
-            val place = newer.position ?: return null
-            return place.takeIf { !newer.finished && it > 0 }
+            sync.newer(youtubeId, UUID.fromString(item.id), player, kept[item.id])?.let { newer ->
+                newer.updatedAt?.let { kept[item.id] = it }
+                val place = newer.position
+                if (place != null && !newer.finished && place > 0) {
+                    told[item.id] = place
+                    return place
+                }
+            }
         }
         val mine = told[item.id] ?: return null
         val userData = client.item(UUID.fromString(item.id)).userData ?: return null
