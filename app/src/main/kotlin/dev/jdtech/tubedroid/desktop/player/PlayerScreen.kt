@@ -686,7 +686,11 @@ internal class PlayerSession(
         subtitleTracks = emptyList()
         audioTracks = emptyList()
         if (item.transcriptPost == null) transcriptOpen = false
+        // Nothing of the last one's place or length carries over to this one, which could be saved
+        // with it before it has loaded
         position = item.resumeSeconds ?: 0.0
+        duration = 0.0
+        pausedAt = null
         lastReported = -1.0
         lastReport = System.currentTimeMillis()
         loading = true
@@ -791,8 +795,11 @@ internal class PlayerSession(
     fun tick(onFullscreen: (Boolean) -> Unit) {
         val player = player ?: return
         val before = position
-        player.getDouble("time-pos")?.let { position = it }
-        player.getDouble("duration")?.let { duration = it }
+        // Until the new file has loaded, mpv's place and length can still be the last one's
+        if (!loading) {
+            player.getDouble("time-pos")?.let { position = it }
+            player.getDouble("duration")?.let { duration = it }
+        }
         val wantsFullscreen = player.getFlag("fullscreen")
         if (wantsFullscreen != fullscreen) {
             fullscreen = wantsFullscreen
@@ -946,8 +953,9 @@ internal class PlayerSession(
         val player = player ?: return
         this.player = null
         playsAlone.gone(this)
-        // Where mpv is, or where it last was when it has stopped already
-        val last = player.getDouble("time-pos") ?: position.takeIf { !loading && it > 0 }
+        // Where mpv is, or where it last was when it has stopped already. Nothing while the next
+        // one loads, as mpv's place can then still be the last one's
+        val last = if (loading) null else player.getDouble("time-pos") ?: position.takeIf { it > 0 }
         val current = item
         if (last != null && current != null) {
             val report = report(last, paused = true)
@@ -1360,6 +1368,7 @@ private fun MpvVideo(
     onShutdown: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val app = LocalApp.current
     if (lib == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Message(MpvLoader.loadError ?: "Couldn't load mpv")
@@ -1381,7 +1390,10 @@ private fun MpvVideo(
                                 onEvent = { event ->
                                     scope.launch(Dispatchers.Main) {
                                         when (event) {
-                                            MpvEvent.FileLoaded -> session.onFileLoaded()
+                                            MpvEvent.FileLoaded -> {
+                                                session.onFileLoaded()
+                                                showCover(app, session, scope)
+                                            }
                                             is MpvEvent.LoadFailed ->
                                                 session.onLoadFailed(event.message)
                                             MpvEvent.Shutdown -> onShutdown()
