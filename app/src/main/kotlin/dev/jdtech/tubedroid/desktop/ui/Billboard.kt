@@ -66,6 +66,17 @@ fun Billboard(
         Box(modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.35f)) { picture() }
         Box(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f)) {
             picture()
+            // Its left edge fading into the dark side, with no line between them
+            Box(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to Color.Black.copy(alpha = 0.85f),
+                                0.3f to Color.Transparent,
+                            )
+                        )
+            )
         }
         // Dark at the left, where the words go, and along the bottom
         Box(
