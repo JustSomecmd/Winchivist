@@ -4,12 +4,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -52,7 +52,6 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinFavoritesScreen
@@ -70,7 +69,6 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiComputeScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiHomeScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiItemScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiPurple
-import dev.jdtech.tubedroid.desktop.jrwi.JrwiSheetTheme
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiShowScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiShowsScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiStatsScreen
@@ -150,6 +148,23 @@ class Shell(
 
     /** This tab's video player while it has a video open, for the tab to say what plays. */
     internal var session by mutableStateOf<PlayerSession?>(null)
+
+    // The last search asked for from the window's bar, for the search page to take up
+    private var asked by mutableStateOf<SearchAsk?>(null)
+
+    override val searchAsked: SearchAsk?
+        get() = asked
+
+    override fun searchFor(text: String) {
+        elsewhere()?.let {
+            it.searchFor(text)
+            return
+        }
+        if (text.isBlank()) return
+        asked = SearchAsk(text.trim(), ids.incrementAndGet())
+        // Search's own first page, which is where the words go
+        select(Section.SEARCH)
+    }
 
     /** Opens another tab beside this one and gives it back. Set by the tabs this one is among. */
     internal var newTab: (() -> Shell)? = null
@@ -349,8 +364,18 @@ fun TabsContent(tabs: Tabs) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             Row(modifier = Modifier.fillMaxSize()) {
                                 Sidebar(shell, available)
+                                // The pages on a panel of their own, a step lighter than the
+                                // window around them, as Windows 11's own apps have it
                                 Surface(
                                     color = MaterialTheme.colorScheme.background,
+                                    shape = PANEL_SHAPE,
+                                    border =
+                                        BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(
+                                                alpha = 0.45f
+                                            ),
+                                        ),
                                     modifier = Modifier.weight(1f).fillMaxHeight(),
                                 ) {
                                     val entry = shell.current
@@ -486,15 +511,17 @@ private fun availableSections(shell: Shell): List<Section> {
 }
 
 /**
- * The sidebar: the app's name at the top, then each server's pages under its name and in its own
- * colours (TubeArchivist's, the JRWI archiver's purple, and the app's accent for Jellyfin), with
- * Search and Settings at the bottom.
+ * The sidebar, as Windows 11's own apps have it: each server's pages under its name, the page that
+ * shows marked by a short bar in the server's colour (TubeArchivist's, the JRWI archiver's purple,
+ * and the app's accent for Jellyfin), and Settings at the bottom. Search is in the window's bar
+ * when the window has Winchivist's own, and here otherwise.
  */
 @Composable
 private fun Sidebar(shell: Shell, available: List<Section>) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     var updateOpen by remember { mutableStateOf(false) }
+    val ownBar = LocalOwnWindowBar.current
     // Once at the start, quietly: there's nothing to say when GitHub can't be reached
     LaunchedEffect(Unit) {
         runCatching {
@@ -503,15 +530,10 @@ private fun Sidebar(shell: Shell, available: List<Section>) {
         }
     }
 
-    Column(
-        modifier =
-            Modifier.width(SIDEBAR_WIDTH)
-                .fillMaxHeight()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        if (LocalOwnWindowBar.current) {
+    Column(modifier = Modifier.width(SIDEBAR_WIDTH).fillMaxHeight()) {
+        if (ownBar) {
             // The logo and the name are in the window's own bar, right above
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(2.dp))
         } else {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -527,30 +549,27 @@ private fun Sidebar(shell: Shell, available: List<Section>) {
                 )
             }
         }
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        ) {
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (available.any { it.group == RailGroup.TUBEARCHIVIST }) {
-                // TubeArchivist's own colours, as its server's pages have them
+                // TubeArchivist's own colour, as its server's pages have it
                 ServerSideTheme(onServer = true) {
-                    SidebarGroup("TubeArchivist", MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        SidebarItems(shell, available, RailGroup.TUBEARCHIVIST, inset = 0.dp)
-                    }
+                    val colour = MaterialTheme.colorScheme.primary
+                    SidebarHeader("TubeArchivist", MaterialTheme.colorScheme.onSurfaceVariant)
+                    SidebarItems(shell, available, RailGroup.TUBEARCHIVIST, colour)
                 }
             }
             if (available.any { it.group == RailGroup.JRWI }) {
-                JrwiSheetTheme {
-                    SidebarGroup("JRWI", JrwiPurple.Sheet) {
-                        SidebarItems(shell, available, RailGroup.JRWI, inset = 0.dp)
-                    }
-                }
+                SidebarHeader("JRWI", JrwiPurple.Accent)
+                SidebarItems(shell, available, RailGroup.JRWI, JrwiPurple.Accent)
             }
             if (available.any { it.group == RailGroup.JELLYFIN }) {
-                Column {
-                    SidebarHeader("Jellyfin", top = 6.dp)
-                    SidebarItems(shell, available, RailGroup.JELLYFIN)
-                }
+                SidebarHeader("Jellyfin", MaterialTheme.colorScheme.onSurfaceVariant)
+                SidebarItems(
+                    shell,
+                    available,
+                    RailGroup.JELLYFIN,
+                    MaterialTheme.colorScheme.primary,
+                )
             }
         }
         app.updates.available?.let { release ->
@@ -558,6 +577,7 @@ private fun Sidebar(shell: Shell, available: List<Section>) {
                 label = "Update to ${release.version}",
                 icon = "ic_download",
                 selected = false,
+                colour = MaterialTheme.colorScheme.primary,
                 accent = true,
                 onClick = { updateOpen = true },
             )
@@ -581,36 +601,25 @@ private fun Sidebar(shell: Shell, available: List<Section>) {
                 )
             }
         }
-        SidebarItems(shell, available, RailGroup.END)
-        Spacer(Modifier.height(10.dp))
-    }
-}
-
-/** A server's pages in the sidebar, on a block of the server's own colour under its name. */
-@Composable
-private fun SidebarGroup(title: String, color: Color, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier =
-            Modifier.padding(horizontal = 8.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(color)
-                .padding(vertical = 4.dp)
-    ) {
-        SidebarHeader(title, top = 6.dp)
-        content()
+        SidebarItems(
+            shell,
+            // Search is in the window's own bar, where it has one
+            available.filter { !(ownBar && it == Section.SEARCH) },
+            RailGroup.END,
+            MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 /** How wide the sidebar is, which is where the tabs in the window's bar start. */
-internal val SIDEBAR_WIDTH = 232.dp
+internal val SIDEBAR_WIDTH = 248.dp
+
+/** The pages' panel: its top left corner rounded, as in Windows 11's own apps. */
+private val PANEL_SHAPE = RoundedCornerShape(topStart = 8.dp)
 
 @Composable
-private fun SidebarItems(
-    shell: Shell,
-    available: List<Section>,
-    group: RailGroup,
-    inset: Dp = 8.dp,
-) {
+private fun SidebarItems(shell: Shell, available: List<Section>, group: RailGroup, colour: Color) {
     available
         .filter { it.group == group }
         .forEach { section ->
@@ -618,8 +627,8 @@ private fun SidebarItems(
                 label = section.label,
                 icon = section.icon,
                 selected = shell.section == section,
+                colour = colour,
                 onClick = { shell.select(section) },
-                inset = inset,
                 onNewTab = {
                     shell.inNewTab()
                     shell.select(section)
@@ -629,60 +638,71 @@ private fun SidebarItems(
 }
 
 /**
- * A line of the sidebar: icon and name, lit in the accent while its section shows. With [onNewTab],
- * the middle mouse button opens it in a new tab.
+ * A line of the sidebar: icon and name, on a lighter ground with a short bar in [colour] at its
+ * left while its section shows. With [onNewTab], the middle mouse button opens it in a new tab.
  */
 @Composable
 private fun SidebarItem(
     label: String,
     icon: String,
     selected: Boolean,
+    colour: Color,
     onClick: () -> Unit,
     accent: Boolean = false,
-    inset: Dp = 8.dp,
     onNewTab: (() -> Unit)? = null,
 ) {
-    val lit = selected || accent
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    val colors = MaterialTheme.colorScheme
+    Box(
         modifier =
             Modifier.fillMaxWidth()
-                .padding(horizontal = inset, vertical = 1.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+                .height(36.dp)
+                .clip(RoundedCornerShape(4.dp))
                 .background(
-                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    else Color.Transparent
+                    if (selected) colors.onSurface.copy(alpha = 0.08f) else Color.Transparent
                 )
                 .onMiddleClick { onNewTab?.invoke() }
                 .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        AppIcon(
-            name = icon,
-            contentDescription = null,
-            tint =
-                if (lit) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(16.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color =
-                if (lit) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
+        if (selected) {
+            Box(
+                modifier =
+                    Modifier.align(Alignment.CenterStart)
+                        .width(3.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colour)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        ) {
+            AppIcon(
+                name = icon,
+                contentDescription = null,
+                tint = if (accent) colour else colors.onSurface,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (accent) colour else colors.onSurface,
+                maxLines = 1,
+            )
+        }
     }
 }
 
 @Composable
-private fun SidebarHeader(text: String, top: Dp = 18.dp) {
+private fun SidebarHeader(text: String, colour: Color) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 22.dp, top = top, bottom = 6.dp),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = colour,
+        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
     )
 }
 

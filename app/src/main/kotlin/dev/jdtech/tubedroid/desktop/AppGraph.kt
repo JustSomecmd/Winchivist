@@ -89,6 +89,16 @@ interface Navigator {
     fun overlay(content: @Composable () -> Unit)
 
     fun closeOverlay()
+
+    /** What was last asked for from the search box in the window's bar, or null. */
+    val searchAsked: SearchAsk?
+        get() = null
+
+    /** Searches for [text], from the search box in the window's bar. */
+    fun searchFor(text: String) {}
 }
+
+/** A search asked for from the window's bar: [id] tells one ask from the next of the same words. */
+data class SearchAsk(val text: String, val id: Long)
 
 val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No navigator") }

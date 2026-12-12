@@ -1,6 +1,7 @@
 package dev.jdtech.tubedroid.desktop.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -11,11 +12,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -101,6 +111,7 @@ fun WindowBar(
     modifier: Modifier = Modifier,
     tabsFrom: Dp = 0.dp,
     tabs: (@Composable RowScope.() -> Unit)? = null,
+    onSearch: ((String) -> Unit)? = null,
 ) {
     val maximized = state.placement == WindowPlacement.Maximized
     val pull = remember(window, state) { window?.let { WindowPull(it, state) } }
@@ -190,6 +201,10 @@ fun WindowBar(
                 )
             }
         }
+        // Search, as in Windows 11's own apps: in the bar, right of the tabs
+        if (onSearch != null) {
+            TitleSearch(onSearch = onSearch, modifier = Modifier.padding(horizontal = 12.dp))
+        }
         WindowButton(icon = "ic_window_minimize", label = "Minimize", faded = faded) {
             state.isMinimized = true
         }
@@ -211,6 +226,64 @@ fun WindowBar(
         )
     }
 }
+
+/**
+ * The search box in the window's bar. Enter searches every server that's set up, on the search page
+ * of the tab that shows; the words stay for the next search.
+ */
+@Composable
+private fun TitleSearch(onSearch: (String) -> Unit, modifier: Modifier = Modifier) {
+    var text by remember { mutableStateOf("") }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(6.dp)
+    BasicTextField(
+        value = text,
+        onValueChange = { text = it },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        modifier =
+            modifier.width(SEARCH_WIDTH).height(32.dp).onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
+                    onSearch(text)
+                    true
+                } else {
+                    false
+                }
+            },
+        decorationBox = { field ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                    Modifier.fillMaxSize()
+                        .clip(shape)
+                        .background(colors.onSurface.copy(alpha = 0.06f))
+                        .border(1.dp, colors.onSurface.copy(alpha = 0.08f), shape)
+                        .padding(horizontal = 10.dp),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    if (text.isEmpty()) {
+                        Text(
+                            text = "Search",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    field()
+                }
+                AppIcon(
+                    name = "ic_search",
+                    contentDescription = "Search",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        },
+    )
+}
+
+/** How wide the search box in the window's bar is. */
+private val SEARCH_WIDTH = 320.dp
 
 /** How much of the bar the tabs leave for pulling the window by, however many there are. */
 private val BAR_KEPT_FREE = 48.dp

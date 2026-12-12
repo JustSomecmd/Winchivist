@@ -195,6 +195,7 @@ fun JrwiSearch(bar: @Composable () -> Unit, show: String?, tag: String?) {
     val model =
         rememberPageModel("jrwi-search") { scope -> JrwiSearchModel(app.jrwi, scope, show, tag) }
     LaunchedEffect(Unit) { runCatching { model.focus.requestFocus() } }
+    OnSearchAsked("jrwi", model::onQueryChange)
     val shows = app.jrwi.shows
     val showNames = remember(shows) { shows.associate { it.id to it.name } }
     val tags = model.tags

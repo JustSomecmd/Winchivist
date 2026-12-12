@@ -98,6 +98,27 @@ class SearchModel(private val api: TaApi, private val scope: CoroutineScope) {
     }
 }
 
+// Which search from the window's bar a search page has taken up already
+private class AskTaken {
+    var id = 0L
+}
+
+/**
+ * Takes up the words asked for in the window's search box, once for each ask, so a page that's come
+ * back to keeps what was typed into it since.
+ */
+@Composable
+internal fun OnSearchAsked(key: String, onAsk: (String) -> Unit) {
+    val asked = LocalNavigator.current.searchAsked
+    val taken = rememberPageModel("search-asked-$key") { AskTaken() }
+    LaunchedEffect(asked) {
+        if (asked != null && asked.id != taken.id) {
+            taken.id = asked.id
+            onAsk(asked.text)
+        }
+    }
+}
+
 /** Which server a search looks in. */
 enum class SearchService(val label: String) {
     TUBEARCHIVIST("TubeArchivist"),
@@ -154,6 +175,7 @@ private fun TaSearch(bar: @Composable () -> Unit) {
     val navigator = LocalNavigator.current
     val model = rememberPageModel("search") { scope -> SearchModel(app.api, scope) }
     LaunchedEffect(Unit) { runCatching { model.focus.requestFocus() } }
+    OnSearchAsked("ta", model::onQueryChange)
 
     // Laid out as Jellyfin's search: the box on top, then a row for each kind of result
     Column(modifier = Modifier.fillMaxSize()) {

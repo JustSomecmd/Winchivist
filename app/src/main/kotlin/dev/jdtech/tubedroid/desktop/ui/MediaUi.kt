@@ -465,7 +465,8 @@ fun PageBar(
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
             actions()
-            if (showSearch) {
+            // Search is in the window's bar, where the window has Winchivist's own
+            if (showSearch && !LocalOwnWindowBar.current) {
                 RoundIconButton(
                     icon = "ic_search",
                     label = "Search",

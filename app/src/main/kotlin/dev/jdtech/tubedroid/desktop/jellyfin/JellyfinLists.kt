@@ -54,6 +54,7 @@ import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.rememberPageModel
+import dev.jdtech.tubedroid.desktop.screens.OnSearchAsked
 import dev.jdtech.tubedroid.desktop.screens.RefreshButton
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.GridScrollbar
@@ -598,6 +599,7 @@ fun JellyfinSearch(bar: @Composable () -> Unit) {
         rememberPageModel("jellyfin_search") { scope ->
             JellyfinGroupsModel(app.jellyfin, scope, favorites = false)
         }
+    OnSearchAsked("jellyfin", model::onQueryChange)
     LaunchedEffect(Unit) { runCatching { model.focus.requestFocus() } }
     Column(modifier = Modifier.fillMaxSize()) {
         bar()

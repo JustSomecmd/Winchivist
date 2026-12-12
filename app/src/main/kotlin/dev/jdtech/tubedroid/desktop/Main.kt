@@ -227,6 +227,8 @@ fun main(args: Array<String>) {
                                         onClose = close,
                                         tabsFrom = SIDEBAR_WIDTH,
                                         tabs = strip,
+                                        onSearch =
+                                            if (started) ({ tabs.current.searchFor(it) }) else null,
                                     )
                                 } else if (started) {
                                     // Under Windows' own bar, which nothing can be put in
