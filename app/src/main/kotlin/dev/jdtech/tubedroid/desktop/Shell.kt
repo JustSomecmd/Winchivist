@@ -75,6 +75,7 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiStatsScreen
 import dev.jdtech.tubedroid.desktop.player.AudioBar
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.AudioScreen
+import dev.jdtech.tubedroid.desktop.player.NowPlayingPanel
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.player.PlayerScreen
 import dev.jdtech.tubedroid.desktop.player.PlayerSession
@@ -393,6 +394,13 @@ fun TabsContent(tabs: Tabs) {
                                             PageContent(page.route)
                                         }
                                     }
+                                }
+                                // Now playing, at the right while the audio player's bar shows
+                                if (audio.panelOpen && audio.active) {
+                                    NowPlayingPanel(
+                                        audio = audio,
+                                        modifier = Modifier.padding(horizontal = 6.dp),
+                                    )
                                 }
                             }
                             // The compute box asking whether now is a good time, over whatever

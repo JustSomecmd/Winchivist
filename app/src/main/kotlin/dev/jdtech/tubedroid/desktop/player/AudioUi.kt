@@ -230,16 +230,47 @@ fun AudioBar(audio: AudioPlayer, modifier: Modifier = Modifier) {
                     accent = look.bar,
                 )
                 Spacer(Modifier.width(Spacings.small))
+                // An episode from the archive: its transcript, in the panel beside the pages
+                if (item?.jrwi != null) {
+                    RoundIconButton(
+                        icon = "ic_transcript",
+                        label =
+                            if (session.transcriptOpen && audio.panelOpen) "Close the transcript"
+                            else "Transcript",
+                        tint =
+                            if (session.transcriptOpen && audio.panelOpen) look.bar
+                            else Color.Unspecified,
+                        onClick = {
+                            when {
+                                item?.transcriptPost == null -> navigator.message(NO_TRANSCRIPT)
+                                session.transcriptOpen && audio.panelOpen ->
+                                    toggleTranscript(session)
+                                else -> {
+                                    audio.panelOpen = true
+                                    if (!session.transcriptOpen) toggleTranscript(session)
+                                }
+                            }
+                        },
+                    )
+                }
                 if (session.hasPlaylist) {
                     RoundIconButton(
                         icon = "ic_list_video",
                         label = "Show the playlist",
                         onClick = {
-                            audio.expanded = true
+                            audio.panelOpen = true
                             if (!session.playlistOpen) togglePlaylist(session)
                         },
                     )
                 }
+                RoundIconButton(
+                    icon = "ic_list_chapters",
+                    label =
+                        if (audio.panelOpen) "Close Now playing"
+                        else "Now playing, beside the page",
+                    tint = if (audio.panelOpen) look.bar else Color.Unspecified,
+                    onClick = { audio.panelOpen = !audio.panelOpen },
+                )
                 RoundIconButton(
                     icon = "ic_chevron_up",
                     label = "Open the player",
@@ -521,12 +552,16 @@ private fun AudioControls(audio: AudioPlayer, session: PlayerSession, look: Audi
         ) {
             SpeedButton(session)
             SleepButton(session)
-            if (item?.transcriptPost != null) {
+            // On every episode from the archive, saying so when it has no transcript
+            if (item?.jrwi != null || item?.transcriptPost != null) {
                 AudioButton(
                     icon = "ic_transcript",
                     label = if (session.transcriptOpen) "Close the transcript" else "Transcript",
                     lit = session.transcriptOpen,
-                    onClick = { toggleTranscript(session) },
+                    onClick = {
+                        if (item?.transcriptPost == null) navigator.message(NO_TRANSCRIPT)
+                        else toggleTranscript(session)
+                    },
                 )
             }
             AudioButton(
@@ -822,6 +857,165 @@ private fun timeLeft(session: PlayerSession): String? {
     if (session.duration <= 0 || left < 0) return null
     return "-" + formatDuration(left / session.speed.coerceAtLeast(0.1))
 }
+
+private const val NO_TRANSCRIPT = "The archive has no transcript of this one."
+
+/**
+ * Now playing, at the right of the pages while the bar shows: the picture, title and show, then the
+ * transcript following along when it's open, the playlist when it plays from one, or what plays
+ * next.
+ */
+@Composable
+fun NowPlayingPanel(audio: AudioPlayer, modifier: Modifier = Modifier) {
+    val session = audio.session ?: return
+    val navigator = LocalNavigator.current
+    val item = session.item
+    AudioLooks(jrwi = item?.jrwi != null) { look ->
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = MaterialTheme.shapes.small,
+            modifier = modifier.width(NOW_PLAYING_WIDTH).fillMaxHeight(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Now playing",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    RoundIconButton(
+                        icon = "ic_chevron_up",
+                        label = "Open the player",
+                        onClick = { audio.expanded = true },
+                    )
+                    RoundIconButton(
+                        icon = "ic_x",
+                        label = "Close Now playing",
+                        onClick = { audio.panelOpen = false },
+                    )
+                }
+                val transcriptPost = item?.transcriptPost
+                val lines = session.transcriptOpen && transcriptPost != null
+                val playlist = !lines && session.playlistOpen && session.hasPlaylist
+                // Smaller while the transcript or the playlist takes the room
+                AudioPicture(
+                    picture = item?.picture,
+                    modifier =
+                        Modifier.padding(top = 8.dp)
+                            .fillMaxWidth(if (lines || playlist) 0.5f else 1f)
+                            .aspectRatio(16f / 9f)
+                            .clickable { item?.route?.let(navigator::open) },
+                )
+                Text(
+                    text = item?.title ?: "Loading…",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                item?.subtitle?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = look.bar,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item?.jrwi != null || session.hasPlaylist) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 10.dp),
+                    ) {
+                        if (item?.jrwi != null) {
+                            AudioButton(
+                                icon = "ic_transcript",
+                                label = if (lines) "Close the transcript" else "Transcript",
+                                lit = lines,
+                                onClick = {
+                                    if (transcriptPost == null) navigator.message(NO_TRANSCRIPT)
+                                    else toggleTranscript(session)
+                                },
+                            )
+                        }
+                        if (session.hasPlaylist) {
+                            AudioButton(
+                                icon = "ic_list_video",
+                                label = if (playlist) "Close the playlist" else "Show the playlist",
+                                lit = playlist,
+                                onClick = { togglePlaylist(session) },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when {
+                    lines && transcriptPost != null ->
+                        TranscriptPanel(
+                            postId = transcriptPost,
+                            position = { session.position },
+                            onSeek = audio::seekTo,
+                            modifier =
+                                Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.small),
+                        )
+                    playlist ->
+                        PlaylistPanel(
+                            name = session.playlistName,
+                            videos = session.playlistVideos,
+                            currentVideoId = item?.id,
+                            loop = session.loop,
+                            onPlay = session::playFromPlaylist,
+                            onLoopChange = session::changeLoop,
+                            onOpenPage = {
+                                audio.playlistId?.let { navigator.open(Route.Playlist(it)) }
+                            },
+                            onClose = session::togglePlaylist,
+                            modifier =
+                                Modifier.weight(1f).fillMaxWidth().clip(MaterialTheme.shapes.small),
+                        )
+                    else -> {
+                        session.upNext?.let { next ->
+                            Text(
+                                text = "Next",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable(onClick = session::playNext)
+                                        .padding(4.dp),
+                            ) {
+                                AudioPicture(
+                                    picture = session.upNextPicture,
+                                    modifier = Modifier.width(96.dp).aspectRatio(16f / 9f),
+                                )
+                                Text(
+                                    text = next,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** How wide the Now playing panel is. */
+private val NOW_PLAYING_WIDTH = 296.dp
 
 private val SLEEP_MINUTES = listOf(5, 10, 15, 30, 45, 60, 90)
 private const val SLEEP_SHOWN_EVERY_MS = 5_000L

@@ -97,8 +97,18 @@ internal class JrwiPlaybackSource(
 
     override suspend fun next(current: PlayItem): PlayItem? {
         val next = nextEpisode(current) ?: return null
+        // The show's list leaves out what only a single item has, its transcript among them, so
+        // the episode is read on its own; as listed when that fails
+        val whole =
+            try {
+                repository.item(next.audio?.postId ?: next.id) { away = true }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                next
+            }
         // From where it was left, or else from its start
-        return play(next, fromStart = false, startAt = null)
+        return play(whole, fromStart = false, startAt = null)
     }
 
     override suspend fun progress(item: PlayItem, report: PlaybackReport) {

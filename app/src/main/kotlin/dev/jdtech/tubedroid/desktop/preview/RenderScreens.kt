@@ -291,6 +291,11 @@ private fun render(args: Array<String>) {
         capture("audio-player")
         graph.audio.session?.toggleTranscript()
         capture("audio-transcript")
+        // Now playing beside the pages, the transcript following along in it
+        graph.audio.expanded = false
+        graph.audio.panelOpen = true
+        capture("audio-panel")
+        graph.audio.panelOpen = false
         graph.audio.close()
         // In an episode's last seconds: what's up next, on the bar and as a card in the player
         graph.audio.showForPreview(
@@ -889,9 +894,9 @@ private fun WindowWithBar(tabs: Tabs) {
             window = null,
             onClose = {},
             tabsFrom = SIDEBAR_WIDTH,
-        ) {
-            TabStrip(tabs)
-        }
+            tabs = { TabStrip(tabs) },
+            onSearch = { tabs.current.searchFor(it) },
+        )
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) { TabsContent(tabs) }
     }
 }
