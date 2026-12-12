@@ -453,8 +453,9 @@ fun HomeContent(model: HomeModel, onWatchLater: () -> Unit) {
             contentPadding = PaddingValues(top = Spacings.small, bottom = Spacings.large),
             modifier = Modifier.fillMaxSize(),
         ) {
-            upNext(model)?.let { next ->
-                item(key = "up-next") {
+            // Always there, so the list starts at it when it fills in after the rest
+            item(key = "up-next") {
+                upNext(model)?.let { next ->
                     UpNextBillboard(
                         next = next,
                         onWatchLater = onWatchLater,

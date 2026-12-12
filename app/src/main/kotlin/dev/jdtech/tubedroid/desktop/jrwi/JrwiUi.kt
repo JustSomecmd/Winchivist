@@ -56,6 +56,7 @@ import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.HEADER_HEIGHT
+import dev.jdtech.tubedroid.desktop.ui.LocalOwnWindowBar
 import dev.jdtech.tubedroid.desktop.ui.RoundIconButton
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.Tooltip
@@ -174,7 +175,8 @@ fun JrwiBar(
             horizontalArrangement = Arrangement.spacedBy(Spacings.small),
         ) {
             actions()
-            if (showSearch) {
+            // Search is in the window's bar, where the window has Winchivist's own
+            if (showSearch && !LocalOwnWindowBar.current) {
                 RoundIconButton(
                     icon = "ic_search",
                     label = "Search the archive",
