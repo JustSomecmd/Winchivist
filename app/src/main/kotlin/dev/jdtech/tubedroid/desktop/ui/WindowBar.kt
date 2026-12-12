@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,11 +31,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,8 +62,11 @@ import java.awt.Window
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseMotionAdapter
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** Whether the window has Winchivist's own bar, and so no frame of Windows' own. */
 val LocalOwnWindowBar = staticCompositionLocalOf { false }
@@ -94,6 +104,43 @@ fun WindowBar(
 ) {
     val maximized = state.placement == WindowPlacement.Maximized
     val pull = remember(window, state) { window?.let { WindowPull(it, state) } }
+    // Windows' snap layouts on the maximize button and its window menu on a right click
+    var frame by remember(window) { mutableStateOf<WindowsFrame?>(null) }
+    if (window != null) {
+        DisposableEffect(window) {
+            val made =
+                WindowsFrame.install(
+                    window,
+                    onMaximize = { OwnFrame.toggleMaximized(window, state) },
+                    onCommand = { command ->
+                        when (command) {
+                            WindowsFrame.Command.RESTORE -> OwnFrame.restore(window, state)
+                            WindowsFrame.Command.MINIMIZE -> state.isMinimized = true
+                            WindowsFrame.Command.MAXIMIZE -> OwnFrame.maximize(window, state)
+                            WindowsFrame.Command.CLOSE -> onClose()
+                        }
+                    },
+                )
+            frame = made
+            onDispose {
+                made?.uninstall()
+                frame = null
+            }
+        }
+    }
+    SideEffect { frame?.maximized = maximized }
+    // Windows says when the mouse comes onto the button, but not reliably when it leaves
+    val onButton = frame?.underButton == true
+    LaunchedEffect(onButton) {
+        while (onButton) {
+            delay(100)
+            val here = frame ?: break
+            if (!here.mouseOnButton()) here.underButton = false
+        }
+    }
+    // As Windows' own bars, the bar's text and buttons fade while the window isn't the active one
+    val active = windowActive(window)
+    val faded = if (active) 1f else 0.55f
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
@@ -113,13 +160,15 @@ fun WindowBar(
                                 onDoubleTap = { OwnFrame.toggleMaximized(window, state) }
                             )
                         }
-                        .pointerInput(pull) {
+                        .pointerInput(pull, frame) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
                                 if (currentEvent.buttons.isPrimaryPressed) pull?.press()
+                                if (currentEvent.buttons.isSecondaryPressed) frame?.showMenu()
                             }
                         }
-                        .padding(start = 14.dp),
+                        .padding(start = 14.dp)
+                        .alpha(faded),
             ) {
                 WinchivistLogo(modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
@@ -141,14 +190,25 @@ fun WindowBar(
                 )
             }
         }
-        WindowButton(icon = "ic_window_minimize", label = "Minimize") { state.isMinimized = true }
+        WindowButton(icon = "ic_window_minimize", label = "Minimize", faded = faded) {
+            state.isMinimized = true
+        }
         WindowButton(
             icon = if (maximized) "ic_window_restore" else "ic_window_maximize",
             label = if (maximized) "Restore" else "Maximize",
+            faded = faded,
+            windowsSays = onButton,
+            modifier = Modifier.onGloballyPositioned { frame?.button = it.boundsInWindow() },
         ) {
             OwnFrame.toggleMaximized(window, state)
         }
-        WindowButton(icon = "ic_x", label = "Close", closes = true, onClick = onClose)
+        WindowButton(
+            icon = "ic_x",
+            label = "Close",
+            closes = true,
+            faded = faded,
+            onClick = onClose,
+        )
     }
 }
 
@@ -162,16 +222,22 @@ private fun WindowButton(
     icon: String,
     label: String,
     closes: Boolean = false,
+    faded: Float = 1f,
+    // Whether Windows says the mouse is on it, for the maximize button, which Windows handles
+    windowsSays: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     // Kept by hand: the window goes from under the mouse at a click, and nothing says it left
-    var under by remember { mutableStateOf(false) }
+    var underHere by remember { mutableStateOf(false) }
+    val under = underHere || windowsSays
     val colors = MaterialTheme.colorScheme
     Tooltip(label) {
         Box(
             contentAlignment = Alignment.Center,
             modifier =
-                Modifier.width(46.dp)
+                modifier
+                    .width(46.dp)
                     .fillMaxHeight()
                     .background(
                         when {
@@ -180,13 +246,13 @@ private fun WindowButton(
                             else -> colors.onSurface.copy(alpha = 0.1f)
                         }
                     )
-                    .onPointerEvent(PointerEventType.Enter) { under = true }
-                    .onPointerEvent(PointerEventType.Exit) { under = false }
+                    .onPointerEvent(PointerEventType.Enter) { underHere = true }
+                    .onPointerEvent(PointerEventType.Exit) { underHere = false }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) {
-                        under = false
+                        underHere = false
                         onClick()
                     },
         ) {
@@ -194,10 +260,32 @@ private fun WindowButton(
                 name = icon,
                 contentDescription = label,
                 tint = if (under && closes) Color.White else colors.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(16.dp).alpha(if (under) 1f else faded),
             )
         }
     }
+}
+
+/** Whether [window] is the active window, as Windows' bars show. Always, without a window. */
+@Composable
+private fun windowActive(window: ComposeWindow?): Boolean {
+    if (window == null) return true
+    var active by remember(window) { mutableStateOf(window.isActive) }
+    DisposableEffect(window) {
+        val listener =
+            object : WindowAdapter() {
+                override fun windowActivated(e: WindowEvent) {
+                    active = true
+                }
+
+                override fun windowDeactivated(e: WindowEvent) {
+                    active = false
+                }
+            }
+        window.addWindowListener(listener)
+        onDispose { window.removeWindowListener(listener) }
+    }
+    return active
 }
 
 /** The red of Windows' own close button under the mouse. */
