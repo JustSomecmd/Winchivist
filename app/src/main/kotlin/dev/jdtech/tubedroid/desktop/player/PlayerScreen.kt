@@ -197,10 +197,80 @@ internal class PlayerSession(
     // Called off from the Up next card, for this video
     private var upNextCancelled by mutableStateOf(false)
 
+    /**
+     * When the JRWI episode playing has a Just Rolled With It meant to be watched once it ends: the
+     * Rolled and the next episode, asked about at its end in place of Up next.
+     */
+    var afterChoice by mutableStateOf<AfterChoice?>(null)
+        private set
+
+    /** Whether "Where to next?" shows: the episode has ended and the question is open. */
+    var choosing by mutableStateOf(false)
+        private set
+
+    /** With autoplay on, the seconds left before the default of Settings plays. */
+    var choiceSeconds by mutableStateOf<Int?>(null)
+        private set
+
+    /** Which of the two plays when the time runs out: the Rolled, or else the next episode. */
+    val choiceDefaultRolled: Boolean
+        get() = afterChoice?.next == null || settings.afterRolled == AppSettings.AFTER_ROLLED_ROLLED
+
+    private var choiceCountdown: Job? = null
+
+    /** Plays the Rolled, or with [rolled] false, the next episode, as chosen after an episode. */
+    fun choose(rolled: Boolean) {
+        val current = item ?: return
+        stopChoosing()
+        reportProgress(position, paused = true)
+        scope.launch {
+            try {
+                val next = source.choose(current, rolled) ?: return@launch
+                item = next
+                started = null
+                startIfReady()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = errorText(e)
+            }
+        }
+    }
+
+    /** Stops at the end of this episode, nothing chosen. */
+    fun cancelChoice() {
+        stopChoosing()
+        upNextCancelled = true
+    }
+
+    private fun stopChoosing() {
+        choiceCountdown?.cancel()
+        choiceCountdown = null
+        choosing = false
+        choiceSeconds = null
+    }
+
+    // At the end of an episode with a Rolled meant for now: asks, and with autoplay on, plays the
+    // default of Settings once the time runs out, counted in real time whatever the speed
+    private fun askWhereNext() {
+        choosing = true
+        if (!settings.autoplay) return
+        val current = item
+        choiceCountdown = scope.launch {
+            for (left in CHOICE_SECONDS downTo 1) {
+                choiceSeconds = left
+                delay(1000)
+            }
+            if (choosing && item == current) choose(choiceDefaultRolled)
+        }
+    }
+
     /** Whether the Up next card shows: near the end, when the next video plays on its own. */
     val showUpNext: Boolean
         get() =
             upNext != null &&
+                // "Where to next?" comes in its place
+                afterChoice == null &&
                 settings.autoplay &&
                 !loopVideo &&
                 !upNextCancelled &&
@@ -370,6 +440,8 @@ internal class PlayerSession(
         chapters: List<Double>,
         names: List<String?> = emptyList(),
         upNext: UpNext? = null,
+        afterChoice: AfterChoice? = null,
+        choiceSeconds: Int? = null,
     ) {
         this.position = position
         this.duration = duration
@@ -379,6 +451,11 @@ internal class PlayerSession(
         upNext?.let {
             this.upNext = it.title
             upNextPicture = it.picture
+        }
+        afterChoice?.let {
+            this.afterChoice = it
+            choosing = true
+            this.choiceSeconds = choiceSeconds
         }
         loading = false
         paused = true
@@ -458,6 +535,8 @@ internal class PlayerSession(
     fun seekForward() = seekBy(settings.seekForwardSeconds.toDouble())
 
     fun seekTo(seconds: Double) {
+        // Gone back into the episode: no longer at its end
+        if (choosing) stopChoosing()
         position = seconds
         player?.command("seek", String.format(Locale.ROOT, "%.2f", seconds), "absolute")
     }
@@ -680,6 +759,8 @@ internal class PlayerSession(
         upNext = null
         upNextPicture = null
         upNextCancelled = false
+        afterChoice = null
+        stopChoosing()
         chapters = emptyList()
         chapterTitles = emptyList()
         chapterNames = emptyList()
@@ -726,6 +807,19 @@ internal class PlayerSession(
                 }
             upNext = next?.title
             upNextPicture = next?.picture
+        }
+        // Whether a Just Rolled With It is meant to be watched once it ends, asked now so the
+        // answer is there then
+        scope.launch {
+            val choice =
+                try {
+                    source.afterChoice(item)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+            if (this@PlayerSession.item == item) afterChoice = choice
         }
     }
 
@@ -902,6 +996,11 @@ internal class PlayerSession(
             applyLoop()
             return
         }
+        // A Just Rolled With It meant for now: asked, with autoplay off too
+        if (afterChoice != null && !upNextCancelled) {
+            askWhereNext()
+            return
+        }
         if (settings.autoplay && upNext != null && !upNextCancelled) {
             scope.launch {
                 delay(1500)
@@ -977,6 +1076,9 @@ internal class PlayerSession(
         private const val REWIND_SECONDS = 5.0
         private const val SLEEP_FADE_MS = 10_000L
         private const val MIN_SLEEP_MS = 60_000L
+
+        /** How long "Where to next?" waits before playing the default, with autoplay on. */
+        private const val CHOICE_SECONDS = 8
 
         /** How long before the end the Up next card shows, in seconds. */
         private const val UP_NEXT_SECONDS = 20.0

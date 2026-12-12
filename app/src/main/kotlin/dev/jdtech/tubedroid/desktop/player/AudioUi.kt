@@ -402,6 +402,12 @@ fun AudioScreen(audio: AudioPlayer) {
                         accent = look.bar,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(Spacings.default),
                     )
+                    // At the end of an episode a Just Rolled With It is about, in its place
+                    WhereToNextCard(
+                        session = session,
+                        accent = look.bar,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(Spacings.default),
+                    )
                 }
             }
         }
@@ -856,6 +862,19 @@ private fun timeLeft(session: PlayerSession): String? {
     val left = session.duration - session.position
     if (session.duration <= 0 || left < 0) return null
     return "-" + formatDuration(left / session.speed.coerceAtLeast(0.1))
+}
+
+/**
+ * "Where to next?" over the pages, above the audio player's bar, while the full player isn't open:
+ * asked at the end of an episode that a Just Rolled With It is about.
+ */
+@Composable
+fun AudioWhereToNext(audio: AudioPlayer, modifier: Modifier = Modifier) {
+    val session = audio.session ?: return
+    if (audio.expanded) return
+    AudioLooks(jrwi = session.item?.jrwi != null) { look ->
+        WhereToNextCard(session = session, accent = look.bar, modifier = modifier)
+    }
 }
 
 private const val NO_TRANSCRIPT = "The archive has no transcript of this one."

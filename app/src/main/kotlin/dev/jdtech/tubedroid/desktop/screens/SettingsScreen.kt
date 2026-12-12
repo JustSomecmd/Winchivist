@@ -653,6 +653,19 @@ private fun PlaybackSettings(settings: AppSettings) {
         checked = settings.autoplay,
         onChange = { settings.autoplay = it },
     )
+    ChoiceRow(
+        title = "After a JRWI episode with a Rolled",
+        subtitle =
+            "When an episode ends that a Just Rolled With It is about, you're asked where to go " +
+                "next. With autoplay on, this plays if you don't choose within a few seconds",
+        options =
+            listOf(
+                AppSettings.AFTER_ROLLED_ROLLED to "Just Rolled With It",
+                AppSettings.AFTER_ROLLED_NEXT to "The next episode",
+            ),
+        selected = settings.afterRolled,
+        onSelect = { settings.afterRolled = it },
+    )
     val steps = SEEK_STEPS.map { it.toString() to "$it s" }
     ChoiceRow(
         title = "Back button",

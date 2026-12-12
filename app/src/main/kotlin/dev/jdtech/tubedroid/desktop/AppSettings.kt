@@ -28,6 +28,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     var autoplay: Boolean by storedBoolean("autoplay", true)
 
     /**
+     * What plays after a JRWI episode that a Just Rolled With It is about, when nothing's chosen in
+     * time: [AFTER_ROLLED_NEXT], the next episode, or [AFTER_ROLLED_ROLLED].
+     */
+    var afterRolled: String by stored<String>("after_rolled", AFTER_ROLLED_NEXT)
+
+    /**
      * Whether the player's controls float over the video, as on Jellyfin, rather than sit above and
      * below it.
      */
@@ -297,6 +303,8 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
         }
 
     companion object {
+        const val AFTER_ROLLED_NEXT = "next"
+        const val AFTER_ROLLED_ROLLED = "rolled"
         const val SPONSORBLOCK_BUTTON = "button"
         const val SPONSORBLOCK_AUTO = "auto"
         const val SPONSORBLOCK_OFF = "off"

@@ -118,13 +118,22 @@ class AudioPlayer(private val app: AppGraph) {
         position: Double,
         duration: Double,
         upNext: UpNext? = null,
+        afterChoice: AfterChoice? = null,
+        choiceSeconds: Int? = null,
     ) {
         close()
         val running = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
         val session =
             PlayerSession(playbackSource(app, request), app.settings, running, audio = true)
         session.load()
-        session.showForPreview(position, duration, chapters = emptyList(), upNext = upNext)
+        session.showForPreview(
+            position,
+            duration,
+            chapters = emptyList(),
+            upNext = upNext,
+            afterChoice = afterChoice,
+            choiceSeconds = choiceSeconds,
+        )
         this.running = running
         this.request = request
         this.session = session

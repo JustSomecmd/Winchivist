@@ -75,6 +75,7 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiStatsScreen
 import dev.jdtech.tubedroid.desktop.player.AudioBar
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.AudioScreen
+import dev.jdtech.tubedroid.desktop.player.AudioWhereToNext
 import dev.jdtech.tubedroid.desktop.player.NowPlayingPanel
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.player.PlayerScreen
@@ -406,6 +407,11 @@ fun TabsContent(tabs: Tabs) {
                             // The compute box asking whether now is a good time, over whatever
                             // page shows and above the audio player's bar. Not while a video
                             // plays, which in the mini player has that corner
+                            AudioWhereToNext(
+                                audio = audio,
+                                modifier =
+                                    Modifier.align(Alignment.BottomEnd).padding(Spacings.default),
+                            )
                             if (request == null) {
                                 ComputeAskCard(
                                     modifier =

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,8 +36,9 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Home's "Up next": one thing to carry on with, large, across the top of the page. [picture] fills
- * it, faded to dark at the left where the words are; then a small line in [accent] ([eyebrow]), the
- * [title], [byline] (who made it and how long is left), how far it got, and its [buttons].
+ * it, shown whole at the right and faded to dark at the left where the words are; then a small line
+ * in [accent] ([eyebrow]), the [title], [byline] (who made it and how long is left), how far it
+ * got, and its [buttons].
  */
 @Composable
 fun Billboard(
@@ -57,7 +61,12 @@ fun Billboard(
                 .background(Color.Black)
                 .clickable(onClick = onClick)
     ) {
-        picture()
+        // The picture whole, at the right, over a blurred and dimmed copy of it that fills the
+        // rest, so a wide window doesn't crop it
+        Box(modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.35f)) { picture() }
+        Box(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(16f / 9f)) {
+            picture()
+        }
         // Dark at the left, where the words go, and along the bottom
         Box(
             modifier =

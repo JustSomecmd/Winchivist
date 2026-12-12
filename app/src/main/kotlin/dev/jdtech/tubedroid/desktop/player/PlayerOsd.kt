@@ -776,8 +776,122 @@ internal fun OsdExtras(session: PlayerSession, modifier: Modifier = Modifier) {
             }
         }
         UpNextCard(session = session, accent = barColor(session))
+        WhereToNextCard(session = session, accent = barColor(session))
     }
 }
+
+/**
+ * At the end of a JRWI episode that a Just Rolled With It is about: "Where to next?", with the
+ * Rolled and the next episode, each played with a click, and Cancel. With autoplay on, the one that
+ * plays when the time runs out is outlined in [accent] and counts down. Over a video, in the audio
+ * player and over the pages above the audio player's bar alike.
+ */
+@Composable
+internal fun WhereToNextCard(session: PlayerSession, accent: Color, modifier: Modifier = Modifier) {
+    val choice = session.afterChoice?.takeIf { session.choosing } ?: return
+    val seconds = session.choiceSeconds
+    val rolledFirst = session.choiceDefaultRolled
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier.width(WHERE_TO_NEXT_WIDTH),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(Spacings.small),
+            modifier = Modifier.padding(Spacings.medium),
+        ) {
+            Text(
+                text = "Where to next?",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            ChoiceOption(
+                label =
+                    listOfNotNull(
+                            "Just Rolled With It",
+                            "Watched".takeIf { choice.rolledWatched },
+                            seconds?.let { "in $it" }?.takeIf { rolledFirst },
+                        )
+                        .joinToString(" · "),
+                next = choice.rolled,
+                marked = seconds != null && rolledFirst,
+                accent = accent,
+                onClick = { session.choose(rolled = true) },
+            )
+            choice.next?.let { next ->
+                ChoiceOption(
+                    label =
+                        listOfNotNull(
+                                "Next episode",
+                                seconds?.let { "in $it" }?.takeIf { !rolledFirst },
+                            )
+                            .joinToString(" · "),
+                    next = next,
+                    marked = seconds != null && !rolledFirst,
+                    accent = accent,
+                    onClick = { session.choose(rolled = false) },
+                )
+            }
+            TextButton(onClick = session::cancelChoice, modifier = Modifier.align(Alignment.End)) {
+                Text("Cancel", color = accent)
+            }
+        }
+    }
+}
+
+// One of "Where to next?"'s two: its picture, what it is and its title, clicked as a whole
+@Composable
+private fun ChoiceOption(
+    label: String,
+    next: UpNext,
+    marked: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier =
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .border(
+                    if (marked) 2.dp else 1.dp,
+                    if (marked) accent
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    shape,
+                )
+                .clickable(onClick = onClick)
+                .padding(8.dp),
+    ) {
+        AsyncImage(
+            model = next.picture?.let { pictureFrom(it) },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier =
+                Modifier.width(96.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(SHADE),
+        )
+        Column(modifier = Modifier.padding(start = 12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (marked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                text = next.title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private val WHERE_TO_NEXT_WIDTH = 380.dp
 
 /**
  * In something's last seconds, what plays next by itself: its picture, how long until then, Play

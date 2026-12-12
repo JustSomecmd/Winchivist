@@ -52,7 +52,6 @@ import dev.jdtech.tubedroid.desktop.ui.BillboardText
 import dev.jdtech.tubedroid.desktop.ui.ChannelItem
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
 import dev.jdtech.tubedroid.desktop.ui.ItemAction
-import dev.jdtech.tubedroid.desktop.ui.LibraryTile
 import dev.jdtech.tubedroid.desktop.ui.ListFooter
 import dev.jdtech.tubedroid.desktop.ui.ListScrollbar
 import dev.jdtech.tubedroid.desktop.ui.MediaCard
@@ -67,7 +66,6 @@ import dev.jdtech.tubedroid.desktop.ui.TaImage
 import dev.jdtech.tubedroid.desktop.ui.VideoCard
 import dev.jdtech.tubedroid.desktop.ui.VideoThumbnailContent
 import dev.jdtech.tubedroid.desktop.ui.errorText
-import dev.jdtech.tubedroid.desktop.ui.formatCount
 import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -459,69 +457,9 @@ fun HomeContent(model: HomeModel, onWatchLater: () -> Unit) {
                     UpNextBillboard(
                         next = next,
                         onWatchLater = onWatchLater,
+                        watchLaterLeft = model.watchLaterLeft,
                         modifier = Modifier.padding(horizontal = PagePadding),
                     )
-                }
-            }
-            item(key = "media") {
-                SectionRow("My media") {
-                    item {
-                        LibraryTile(
-                            name = "Videos",
-                            icon = "ic_film",
-                            detail =
-                                model.latest.total?.let { "${formatCount(it.toLong())} videos" },
-                            onClick = { navigator.select(Section.VIDEOS) },
-                            modifier = Modifier.width(TILE_WIDTH),
-                        )
-                    }
-                    item {
-                        LibraryTile(
-                            name = "Channels",
-                            icon = "ic_users",
-                            detail = null,
-                            onClick = { navigator.select(Section.CHANNELS) },
-                            modifier = Modifier.width(TILE_WIDTH),
-                        )
-                    }
-                    item {
-                        LibraryTile(
-                            name = "Playlists",
-                            icon = "ic_list_video",
-                            detail = null,
-                            onClick = { navigator.select(Section.PLAYLISTS) },
-                            modifier = Modifier.width(TILE_WIDTH),
-                        )
-                    }
-                    item {
-                        LibraryTile(
-                            name = TA_WATCH_LATER,
-                            icon = "ic_clock",
-                            detail =
-                                when {
-                                    model.watchLaterBusy -> "Looking for it..."
-                                    else ->
-                                        model.watchLater?.entries?.size?.let {
-                                            val all = "$it ${if (it == 1) "video" else "videos"}"
-                                            val left = model.watchLaterLeft ?: 0
-                                            if (left > 0) "$all · $left left to watch" else all
-                                        }
-                                },
-                            // How many are left to watch, on the tile itself
-                            tally = model.watchLaterLeft?.takeIf { it > 0 },
-                            onClick = onWatchLater,
-                            modifier = Modifier.width(TILE_WIDTH),
-                        )
-                    }
-                    item {
-                        LibraryTile(
-                            name = "On this PC",
-                            icon = "ic_download",
-                            detail = null,
-                            onClick = { navigator.select(Section.DOWNLOADS) },
-                            modifier = Modifier.width(TILE_WIDTH),
-                        )
-                    }
                 }
             }
             if (model.continueWatching.isNotEmpty()) {
@@ -625,7 +563,12 @@ private fun upNext(model: HomeModel): UpNext? =
  * and buttons to carry on, open Watch Later or open the video's page.
  */
 @Composable
-private fun UpNextBillboard(next: UpNext, onWatchLater: () -> Unit, modifier: Modifier) {
+private fun UpNextBillboard(
+    next: UpNext,
+    onWatchLater: () -> Unit,
+    watchLaterLeft: Int?,
+    modifier: Modifier,
+) {
     val navigator = LocalNavigator.current
     val video = next.video
     val player = video.player
@@ -664,7 +607,14 @@ private fun UpNextBillboard(next: UpNext, onWatchLater: () -> Unit, modifier: Mo
                 accent = MaterialTheme.colorScheme.primary,
                 onClick = play,
             )
-            BillboardButton(label = TA_WATCH_LATER, icon = "ic_clock", onClick = onWatchLater)
+            // With how many are left in it, as the library's tile for it had
+            BillboardButton(
+                label =
+                    watchLaterLeft?.takeIf { it > 0 }?.let { "$TA_WATCH_LATER · $it" }
+                        ?: TA_WATCH_LATER,
+                icon = "ic_clock",
+                onClick = onWatchLater,
+            )
             BillboardButton(
                 label = "Details",
                 icon = "ic_info",
@@ -674,7 +624,6 @@ private fun UpNextBillboard(next: UpNext, onWatchLater: () -> Unit, modifier: Mo
     )
 }
 
-private val TILE_WIDTH = 260.dp
 val ROW_CARD_WIDTH = 300.dp
 val CHANNEL_CARD_WIDTH = 170.dp
 private const val LATEST_IN_ROW = 24

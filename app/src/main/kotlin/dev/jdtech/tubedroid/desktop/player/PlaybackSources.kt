@@ -138,6 +138,12 @@ internal data class PlaybackReport(
 /** What plays next: its title, and its picture where there is one. */
 internal data class UpNext(val title: String, val picture: String?)
 
+/**
+ * Where to go after a JRWI episode that a Just Rolled With It is about: the Rolled, [rolledWatched]
+ * when it was watched to its end already, and the next episode, null after the show's last.
+ */
+internal data class AfterChoice(val rolled: UpNext, val rolledWatched: Boolean, val next: UpNext?)
+
 /** Where the player's videos come from, and where it reports back to: TubeArchivist or Jellyfin. */
 internal interface PlaybackSource {
     suspend fun first(): PlayItem
@@ -159,6 +165,19 @@ internal interface PlaybackSource {
     suspend fun reload(current: PlayItem, seconds: Double): PlayItem? = null
 
     suspend fun next(current: PlayItem): PlayItem?
+
+    /**
+     * When [current] is a JRWI episode whose Just Rolled With It is meant to be watched once it
+     * ends: the Rolled and the next episode, to ask which plays. Null for anything else.
+     */
+    suspend fun afterChoice(current: PlayItem): AfterChoice? = null
+
+    /**
+     * What was chosen after [current]: its Rolled, or with [rolled] false, the next episode. After
+     * the Rolled, [next] goes on to the episode after [current], not the Rolled's own next.
+     */
+    suspend fun choose(current: PlayItem, rolled: Boolean): PlayItem? =
+        if (rolled) null else next(current)
 
     suspend fun started(item: PlayItem, report: PlaybackReport) {}
 

@@ -67,6 +67,7 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiPictures
 import dev.jdtech.tubedroid.desktop.jrwi.inspectFiles
 import dev.jdtech.tubedroid.desktop.jrwi.jrwiViewerItems
 import dev.jdtech.tubedroid.desktop.jrwi.showPictures
+import dev.jdtech.tubedroid.desktop.player.AfterChoice
 import dev.jdtech.tubedroid.desktop.player.MiniOsd
 import dev.jdtech.tubedroid.desktop.player.MpvLoader
 import dev.jdtech.tubedroid.desktop.player.PlayerActions
@@ -310,6 +311,30 @@ private fun render(args: Array<String>) {
         capture("audio-bar-up-next")
         graph.audio.expanded = true
         capture("audio-up-next")
+        graph.audio.close()
+        // At the end of an episode a Just Rolled With It is about: where to next, counting down
+        graph.audio.showForPreview(
+            PlayerRequest.Jrwi(SampleArchive.episodes[1].id, audio = true),
+            position = 11_395.0,
+            duration = 11_395.0,
+            afterChoice =
+                AfterChoice(
+                    rolled =
+                        UpNext(
+                            "Just Rolled With It | Paid In Blood",
+                            graph.jrwi.api.fileUrl(SampleArchive.episodes[3].thumbnail),
+                        ),
+                    rolledWatched = false,
+                    next =
+                        SampleArchive.episodes[2].let {
+                            UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail))
+                        },
+                ),
+            choiceSeconds = 5,
+        )
+        capture("audio-bar-where-next")
+        graph.audio.expanded = true
+        capture("audio-where-next")
         graph.audio.close()
         // A playlist's sound: the bar with its playlist button, then the player with the list
         graph.audio.showForPreview(

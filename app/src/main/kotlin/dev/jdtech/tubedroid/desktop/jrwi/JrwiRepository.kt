@@ -8,8 +8,10 @@ import dev.jdtech.jellyfin.coordinator.CoordinatorJellyfinLink
 import dev.jdtech.jellyfin.coordinator.CoordinatorJrwiLink
 import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget.JELLYFIN
 import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget.TUBEARCHIVIST
+import dev.jdtech.jellyfin.jrwi.JrwiAfter
 import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
+import dev.jdtech.jellyfin.jrwi.JrwiFeature
 import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiProgress
 import dev.jdtech.jellyfin.jrwi.JrwiShow
@@ -708,6 +710,24 @@ class JrwiRepository(
             val pages = kept?.takeIf { it.unreachable(e) } ?: throw e
             pages.nextKept(item, audio)
         }
+
+    /**
+     * What can follow [item] (v0.36, `rolled`): the Just Rolled With It meant to be watched now
+     * that it has ended, and the next episode, as the video or, with [audio], the audio plays. Null
+     * when no Rolled is about it, without the feature, and while the archive can't be reached.
+     */
+    suspend fun after(item: JrwiItem, audio: Boolean): JrwiAfter? {
+        // Every list and post says which Rolled are about an episode, so most need no request
+        if (item.rolled.isEmpty() || api.has(JrwiFeature.ROLLED) == false) return null
+        val postId = (if (audio) item.audio?.postId else item.video?.postId) ?: item.id
+        return try {
+            api.getAfter(postId, kind = if (audio) "audio" else "video")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     // Transcripts: the last two read, for a while, so one that gets timed meanwhile is read again
 
