@@ -56,9 +56,14 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.Section
+import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.screens.RefreshButton
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
+import dev.jdtech.tubedroid.desktop.ui.Billboard
+import dev.jdtech.tubedroid.desktop.ui.BillboardButton
+import dev.jdtech.tubedroid.desktop.ui.BillboardPlay
+import dev.jdtech.tubedroid.desktop.ui.BillboardText
 import dev.jdtech.tubedroid.desktop.ui.ListScrollbar
 import dev.jdtech.tubedroid.desktop.ui.PagePadding
 import dev.jdtech.tubedroid.desktop.ui.SectionRow
@@ -345,6 +350,16 @@ private fun JrwiHomeList(model: JrwiHomeModel, onOpen: (Long) -> Unit) {
         modifier = Modifier.fillMaxSize(),
     ) {
         listTop()
+        jrwiUpNext(model)?.let { next ->
+            item(key = "up-next") {
+                JrwiUpNextBillboard(
+                    next = next,
+                    showName = showNames[next.item.show],
+                    onOpen = onOpen,
+                    modifier = Modifier.padding(horizontal = PagePadding),
+                )
+            }
+        }
         if (model.continueWatching.isNotEmpty()) {
             item(key = "continue") {
                 // Back at its start when a refresh has another episode played last
@@ -428,6 +443,126 @@ private fun FeedColumn(content: @Composable () -> Unit) {
     ) {
         Box(modifier = Modifier.widthIn(max = FEED_WIDTH).fillMaxWidth()) { content() }
     }
+}
+
+/**
+ * What JRWI's "Up next" shows: the episode last played and not finished, and otherwise the newest
+ * post with something to play. [postId] is the version to open, [progress] how far it got.
+ */
+private class JrwiUpNext(
+    val item: JrwiItem,
+    val postId: Long,
+    val audio: Boolean,
+    val position: Double,
+    val length: Double?,
+    val started: Boolean,
+)
+
+private fun jrwiUpNext(model: JrwiHomeModel): JrwiUpNext? {
+    model.continueWatching.firstOrNull()?.let { entry ->
+        val item = entry.item
+        val progress = entry.progress
+        val audio = progress.postId != null && progress.postId == item.audio?.postId
+        val length =
+            progress.duration
+                ?: (if (audio) item.audio?.duration else item.video?.duration)
+                ?: item.duration
+        return JrwiUpNext(
+            item,
+            progress.postId ?: item.id,
+            audio,
+            progress.position,
+            length,
+            started = true,
+        )
+    }
+    val post =
+        model.feed.firstOrNull { it.post.video != null || it.post.audio != null }?.post
+            ?: return null
+    return JrwiUpNext(
+        post,
+        post.id,
+        audio = post.video == null,
+        position = 0.0,
+        length = post.video?.duration ?: post.audio?.duration ?: post.duration,
+        started = false,
+    )
+}
+
+/**
+ * JRWI's "Up next", across the top of its Home: the episode's picture large, its show, title and
+ * time left, and buttons to play it as video or as sound only, whichever it has.
+ */
+@Composable
+private fun JrwiUpNextBillboard(
+    next: JrwiUpNext,
+    showName: String?,
+    onOpen: (Long) -> Unit,
+    modifier: Modifier,
+) {
+    val navigator = LocalNavigator.current
+    val item = next.item
+    val length = next.length?.takeIf { it > 0 }
+    Billboard(
+        eyebrow =
+            listOfNotNull(
+                    if (next.started) "Up next" else "Newest",
+                    showName?.let { "in $it" },
+                )
+                .joinToString(" "),
+        title = item.title,
+        accent = JrwiPurple.Accent,
+        onClick = { onOpen(next.postId) },
+        progress = length?.let { (next.position / it).toFloat() }?.takeIf { next.started },
+        modifier = modifier,
+        picture = {
+            if (item.thumbnail != null) {
+                JrwiImage(path = item.thumbnail, modifier = Modifier.fillMaxSize())
+            }
+        },
+        byline = {
+            AppIcon(
+                name = if (next.audio) "ic_headphones" else "ic_film",
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.size(16.dp),
+            )
+            BillboardText(
+                listOfNotNull(
+                        if (next.audio) "Sound only" else "Video",
+                        length?.let {
+                            val minutes = ceil((it - next.position) / 60).toInt()
+                            if (next.started) "$minutes min left" else "$minutes min"
+                        },
+                    )
+                    .joinToString(" · ")
+            )
+        },
+        buttons = {
+            val resume = if (next.started) "Resume" else "Play"
+            if (item.video != null) {
+                BillboardPlay(
+                    label = if (next.audio) "Play video" else resume,
+                    accent = JrwiPurple.Accent,
+                    onClick = { navigator.play(PlayerRequest.Jrwi(item.id, audio = false)) },
+                )
+            }
+            if (item.audio != null) {
+                val listen = { navigator.listen(PlayerRequest.Jrwi(item.id, audio = true)) }
+                if (next.audio || item.video == null) {
+                    BillboardPlay(
+                        label = if (next.audio) resume else "Play sound only",
+                        accent = JrwiPurple.Accent,
+                        icon = "ic_headphones",
+                        onClick = listen,
+                    )
+                } else {
+                    BillboardButton(label = "Sound only", icon = "ic_headphones", onClick = listen)
+                }
+            }
+            BillboardButton(label = "Details", icon = "ic_info", onClick = { onOpen(next.postId) })
+        },
+    )
 }
 
 private val FEED_WIDTH = 760.dp

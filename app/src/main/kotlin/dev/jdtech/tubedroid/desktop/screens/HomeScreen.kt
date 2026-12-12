@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.tubearchivist.TA_WATCH_LATER
@@ -43,6 +45,10 @@ import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
+import dev.jdtech.tubedroid.desktop.ui.Billboard
+import dev.jdtech.tubedroid.desktop.ui.BillboardButton
+import dev.jdtech.tubedroid.desktop.ui.BillboardPlay
+import dev.jdtech.tubedroid.desktop.ui.BillboardText
 import dev.jdtech.tubedroid.desktop.ui.ChannelItem
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
 import dev.jdtech.tubedroid.desktop.ui.ItemAction
@@ -51,15 +57,18 @@ import dev.jdtech.tubedroid.desktop.ui.ListFooter
 import dev.jdtech.tubedroid.desktop.ui.ListScrollbar
 import dev.jdtech.tubedroid.desktop.ui.MediaCard
 import dev.jdtech.tubedroid.desktop.ui.PageBar
+import dev.jdtech.tubedroid.desktop.ui.PagePadding
 import dev.jdtech.tubedroid.desktop.ui.PagedList
 import dev.jdtech.tubedroid.desktop.ui.RoundIconButton
 import dev.jdtech.tubedroid.desktop.ui.SectionRow
 import dev.jdtech.tubedroid.desktop.ui.ServerSideTheme
 import dev.jdtech.tubedroid.desktop.ui.Spacings
+import dev.jdtech.tubedroid.desktop.ui.TaImage
 import dev.jdtech.tubedroid.desktop.ui.VideoCard
 import dev.jdtech.tubedroid.desktop.ui.VideoThumbnailContent
 import dev.jdtech.tubedroid.desktop.ui.errorText
 import dev.jdtech.tubedroid.desktop.ui.formatCount
+import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -444,6 +453,15 @@ fun HomeContent(model: HomeModel, onWatchLater: () -> Unit) {
             contentPadding = PaddingValues(top = Spacings.small, bottom = Spacings.large),
             modifier = Modifier.fillMaxSize(),
         ) {
+            upNext(model)?.let { next ->
+                item(key = "up-next") {
+                    UpNextBillboard(
+                        next = next,
+                        onWatchLater = onWatchLater,
+                        modifier = Modifier.padding(horizontal = PagePadding),
+                    )
+                }
+            }
             item(key = "media") {
                 SectionRow("My media") {
                     item {
@@ -578,6 +596,81 @@ fun HomeContent(model: HomeModel, onWatchLater: () -> Unit) {
         }
         ListScrollbar(model.listState)
     }
+}
+
+/** What Home's "Up next" shows: the last thing played, and otherwise the newest video. */
+private class UpNext(
+    val video: TaVideo,
+    val eyebrow: String,
+    val playlistId: String? = null,
+    val resume: Boolean,
+)
+
+private fun upNext(model: HomeModel): UpNext? =
+    when (val first = model.continueWatching.firstOrNull()) {
+        is ContinueItem.Video -> UpNext(first.video, "Up next · Continue watching", resume = true)
+        is ContinueItem.Playlist ->
+            UpNext(
+                first.video,
+                "Up next · ${first.number} of ${first.count} in ${first.name}",
+                playlistId = first.playlistId,
+                resume = true,
+            )
+        null -> model.latest.items.firstOrNull()?.let { UpNext(it, "Newest video", resume = false) }
+    }
+
+/**
+ * Home's "Up next", across the top: the video's picture large, its title, channel and time left,
+ * and buttons to carry on, open Watch Later or open the video's page.
+ */
+@Composable
+private fun UpNextBillboard(next: UpNext, onWatchLater: () -> Unit, modifier: Modifier) {
+    val navigator = LocalNavigator.current
+    val video = next.video
+    val player = video.player
+    val length = player?.duration ?: 0.0
+    val position = player?.position ?: 0.0
+    val play = {
+        navigator.play(PlayerRequest.Ta(videoId = video.youtubeId, playlistId = next.playlistId))
+    }
+    Billboard(
+        eyebrow = next.eyebrow,
+        title = video.title,
+        accent = MaterialTheme.colorScheme.primary,
+        onClick = { navigator.open(Route.Video(video.youtubeId)) },
+        progress = if (length > 0 && position > 0) (position / length).toFloat() else null,
+        modifier = modifier,
+        picture = { TaImage(path = video.thumbUrl, modifier = Modifier.fillMaxSize()) },
+        byline = {
+            video.channel?.let { channel ->
+                TaImage(
+                    path = channel.thumbUrl,
+                    modifier = Modifier.size(24.dp).clip(CircleShape),
+                )
+                BillboardText(channel.name)
+            }
+            if (length > 0) {
+                val left = (length - position).coerceAtLeast(0.0)
+                BillboardText(
+                    if (position > 0) "· ${formatDuration(left)} left"
+                    else "· ${formatDuration(length)}"
+                )
+            }
+        },
+        buttons = {
+            BillboardPlay(
+                label = if (next.resume && position > 0) "Resume" else "Play",
+                accent = MaterialTheme.colorScheme.primary,
+                onClick = play,
+            )
+            BillboardButton(label = TA_WATCH_LATER, icon = "ic_clock", onClick = onWatchLater)
+            BillboardButton(
+                label = "Details",
+                icon = "ic_info",
+                onClick = { navigator.open(Route.Video(video.youtubeId)) },
+            )
+        },
+    )
 }
 
 private val TILE_WIDTH = 260.dp
