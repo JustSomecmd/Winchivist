@@ -41,6 +41,8 @@ import dev.jdtech.jellyfin.jrwi.JrwiTab
 import dev.jdtech.jellyfin.jrwi.JrwiTagCount
 import dev.jdtech.jellyfin.jrwi.JrwiTranscript
 import dev.jdtech.jellyfin.jrwi.JrwiTranscriptLine
+import dev.jdtech.jellyfin.jrwi.JrwiUpNext
+import dev.jdtech.jellyfin.jrwi.JrwiUpNextList
 import dev.jdtech.jellyfin.jrwi.JrwiVideo
 import java.awt.Color
 import java.awt.GradientPaint
@@ -505,7 +507,7 @@ internal class SampleArchiver {
             "ping" ->
                 """{"name":"jrwi-archiver","version":"0.14.9","contract":"0.27","features":""" +
                     """["post_progress","tags","continue","stop","feed","stats","reparse",""" +
-                    """"podcast","watched","transcript","transcript_jobs"],"watched_left":120.0}"""
+                    """"podcast","watched","transcript","transcript_jobs","up_next"],"watched_left":120.0}"""
             "transcripts" -> """{"jobs":[],"left_out":[],"episodes":0}"""
             "status" -> json.encodeToString(JrwiStatus.serializer(), SampleArchive.status)
             "stats" -> json.encodeToString(JrwiStats.serializer(), SampleArchive.stats)
@@ -604,6 +606,28 @@ internal class SampleArchiver {
                     put("total", JsonPrimitive(8))
                 }
                     .toString()
+            "up-next" ->
+                when (parts.getOrNull(2)) {
+                    "hide" -> "{}"
+                    else ->
+                        json.encodeToString(
+                            JrwiUpNextList.serializer(),
+                            JrwiUpNextList(
+                                SampleArchive.episodes
+                                    .reversed()
+                                    .distinctBy { it.show }
+                                    .mapIndexed { index, item ->
+                                        val audio = index % 2 == 1 && item.audio != null
+                                        JrwiUpNext(
+                                            show = item.show,
+                                            item = item,
+                                            version = if (audio) "audio" else "video",
+                                            postId = if (audio) item.audio?.postId else item.id,
+                                        )
+                                    }
+                            ),
+                        )
+                }
             "continue" ->
                 json.encodeToString(
                     JrwiContinueList.serializer(),

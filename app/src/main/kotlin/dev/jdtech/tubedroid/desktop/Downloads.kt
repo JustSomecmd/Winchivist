@@ -290,8 +290,23 @@ class Downloads(
      * The file on this PC for [id], when the record has it as whole and it's still there, for
      * playing it.
      */
-    fun fileOf(id: String): File? =
-        record[id]?.takeIf { it.whole }?.let { fileIn(root, it.file) }?.takeIf { it.isFile }
+    fun fileOf(id: String): File? {
+        val entry = record[id]?.takeIf { it.whole } ?: return null
+        val file = fileIn(root, entry.file)?.takeIf { it.isFile }
+        // Deleted outside the app: the server's copy plays, and the record lets go of it
+        if (file == null) recheck()
+        return file
+    }
+
+    /**
+     * Looks again for what was deleted outside the app, such as in Explorer, and takes it out of
+     * the record, so it stops showing as on this PC. When the downloads page shows, and when a
+     * player finds a file gone.
+     */
+    fun recheck() {
+        if (madeUp) return
+        scope.launch { tidy() }
+    }
 
     /** Downloads a TubeArchivist video, which is the archive's [episode] when it's one. */
     fun start(video: TaVideo, episode: KeptEpisode? = null) {

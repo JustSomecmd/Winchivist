@@ -806,19 +806,22 @@ internal fun WhereToNextCard(session: PlayerSession, accent: Color, modifier: Mo
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            ChoiceOption(
-                label =
-                    listOfNotNull(
-                            "Just Rolled With It",
-                            "Watched".takeIf { choice.rolledWatched },
-                            seconds?.let { "in $it" }?.takeIf { rolledFirst },
-                        )
-                        .joinToString(" · "),
-                next = choice.rolled,
-                marked = seconds != null && rolledFirst,
-                accent = accent,
-                onClick = { session.choose(rolled = true) },
-            )
+            choice.rolled?.let { rolled ->
+                ChoiceOption(
+                    label =
+                        listOfNotNull(
+                                if (choice.afterRolled) "Next Just Rolled With It"
+                                else "Just Rolled With It",
+                                "Watched".takeIf { choice.rolledWatched },
+                                seconds?.let { "in $it" }?.takeIf { rolledFirst },
+                            )
+                            .joinToString(" · "),
+                    next = rolled,
+                    marked = seconds != null && rolledFirst,
+                    accent = accent,
+                    onClick = { session.choose(rolled = true) },
+                )
+            }
             choice.next?.let { next ->
                 ChoiceOption(
                     label =

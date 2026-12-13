@@ -666,6 +666,20 @@ private fun PlaybackSettings(settings: AppSettings) {
         selected = settings.afterRolled,
         onSelect = { settings.afterRolled = it },
     )
+    ChoiceRow(
+        title = "After a Just Rolled With It",
+        subtitle =
+            "When a Just Rolled With It ends, you're asked whether to watch the next one or go " +
+                "on to the episode after those it's about. With autoplay on, this plays if you " +
+                "don't choose within a few seconds",
+        options =
+            listOf(
+                AppSettings.AFTER_ROLLED_ROLLED to "The next Just Rolled With It",
+                AppSettings.AFTER_ROLLED_NEXT to "The next episode",
+            ),
+        selected = settings.afterRolledEnd,
+        onSelect = { settings.afterRolledEnd = it },
+    )
     val steps = SEEK_STEPS.map { it.toString() to "$it s" }
     ChoiceRow(
         title = "Back button",

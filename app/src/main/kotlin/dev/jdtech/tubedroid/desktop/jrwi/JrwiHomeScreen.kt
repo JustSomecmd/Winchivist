@@ -1,5 +1,7 @@
 package dev.jdtech.tubedroid.desktop.jrwi
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +54,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiFeature
 import dev.jdtech.jellyfin.jrwi.JrwiFeedEntry
 import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiStatus
+import dev.jdtech.jellyfin.jrwi.JrwiUpNext
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
@@ -86,6 +89,13 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
     private val api = repository.api
 
     var continueWatching by mutableStateOf<List<JrwiContinue>>(emptyList())
+        private set
+
+    /**
+     * The archiver's Up next (v0.38): for each show with a finished episode, what follows the last
+     * one finished, the show watched most recently first. Empty without the feature.
+     */
+    var upNext by mutableStateOf<List<JrwiUpNext>>(emptyList())
         private set
 
     var feed by mutableStateOf<List<JrwiFeedEntry>>(emptyList())
@@ -148,6 +158,7 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
         }
     }
 
+    // Continue watching and Up next, which an episode played to its end changes both of
     private fun loadContinue() {
         scope.launch {
             try {
@@ -156,6 +167,37 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
                 throw e
             } catch (_: Exception) {
                 // Left as it was; an archiver without the list has none
+            }
+        }
+        scope.launch {
+            try {
+                upNext =
+                    if (api.has(JrwiFeature.UP_NEXT) == false) emptyList()
+                    else api.getUpNext(UP_NEXT_LIMIT)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Left as it was, as Continue watching is
+            }
+        }
+    }
+
+    /**
+     * Takes [show] out of Up next until one of its episodes or Rolled is played again, as the
+     * archiver has it. The card goes at once, and comes back with [onError] told when the archiver
+     * says no.
+     */
+    fun hideFromUpNext(show: String, onError: (String) -> Unit) {
+        val before = upNext
+        upNext = upNext.filter { it.show != show }
+        scope.launch {
+            try {
+                api.hideUpNext(show)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                upNext = before
+                onError("Couldn't hide the show from Up next: ${e.message}")
             }
         }
     }
@@ -198,6 +240,7 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
 
     private companion object {
         const val CONTINUE_LIMIT = 12
+        const val UP_NEXT_LIMIT = 20
         const val FEED_PAGE = 20
         const val RETURN_DELAY_MS = 1_000L
     }
@@ -342,6 +385,7 @@ private fun JrwiMenuLine(icon: String, text: String, onClick: () -> Unit) {
 @Composable
 private fun JrwiHomeList(model: JrwiHomeModel, onOpen: (Long) -> Unit) {
     val app = LocalApp.current
+    val navigator = LocalNavigator.current
     val showNames = remember(app.jrwi.shows) { app.jrwi.shows.associate { it.id to it.name } }
     LazyColumn(
         state = model.listState,
@@ -372,6 +416,21 @@ private fun JrwiHomeList(model: JrwiHomeModel, onOpen: (Long) -> Unit) {
                             entry = entry,
                             // On the version it was played in
                             onClick = { onOpen(entry.progress.postId ?: entry.item.id) },
+                            modifier = Modifier.width(CONTINUE_CARD_WIDTH),
+                        )
+                    }
+                }
+            }
+        }
+        if (model.upNext.isNotEmpty()) {
+            item(key = "up-next-row") {
+                SectionRow("Up next", first = model.upNext.firstOrNull()?.item?.id) {
+                    items(model.upNext, key = { "up-next:" + it.show }) { entry ->
+                        JrwiUpNextCard(
+                            entry = entry,
+                            showName = showNames[entry.show],
+                            onClick = { onOpen(entry.postId ?: entry.item.id) },
+                            onHide = { model.hideFromUpNext(entry.show) { navigator.message(it) } },
                             modifier = Modifier.width(CONTINUE_CARD_WIDTH),
                         )
                     }
@@ -446,19 +505,21 @@ private fun FeedColumn(content: @Composable () -> Unit) {
 }
 
 /**
- * What JRWI's "Up next" shows: the episode last played and not finished, and otherwise the newest
- * post with something to play. [postId] is the version to open, [progress] how far it got.
+ * What JRWI's "Up next" shows: the episode last played and not finished, else the first of the
+ * archiver's Up next ([following]), else the newest post with something to play. [postId] is the
+ * version to open, [position] how far it got.
  */
-private class JrwiUpNext(
+private class BillboardNext(
     val item: JrwiItem,
     val postId: Long,
     val audio: Boolean,
     val position: Double,
     val length: Double?,
     val started: Boolean,
+    val following: Boolean = false,
 )
 
-private fun jrwiUpNext(model: JrwiHomeModel): JrwiUpNext? {
+private fun jrwiUpNext(model: JrwiHomeModel): BillboardNext? {
     model.continueWatching.firstOrNull()?.let { entry ->
         val item = entry.item
         val progress = entry.progress
@@ -467,7 +528,7 @@ private fun jrwiUpNext(model: JrwiHomeModel): JrwiUpNext? {
             progress.duration
                 ?: (if (audio) item.audio?.duration else item.video?.duration)
                 ?: item.duration
-        return JrwiUpNext(
+        return BillboardNext(
             item,
             progress.postId ?: item.id,
             audio,
@@ -476,10 +537,26 @@ private fun jrwiUpNext(model: JrwiHomeModel): JrwiUpNext? {
             started = true,
         )
     }
+    model.upNext
+        .firstOrNull { !it.item.locked && it.postId != null }
+        ?.let { entry ->
+            val item = entry.item
+            val audio = entry.version == "audio"
+            return BillboardNext(
+                item,
+                entry.postId ?: item.id,
+                audio,
+                position = 0.0,
+                length =
+                    (if (audio) item.audio?.duration else item.video?.duration) ?: item.duration,
+                started = false,
+                following = true,
+            )
+        }
     val post =
         model.feed.firstOrNull { it.post.video != null || it.post.audio != null }?.post
             ?: return null
-    return JrwiUpNext(
+    return BillboardNext(
         post,
         post.id,
         audio = post.video == null,
@@ -495,7 +572,7 @@ private fun jrwiUpNext(model: JrwiHomeModel): JrwiUpNext? {
  */
 @Composable
 private fun JrwiUpNextBillboard(
-    next: JrwiUpNext,
+    next: BillboardNext,
     showName: String?,
     onOpen: (Long) -> Unit,
     modifier: Modifier,
@@ -506,7 +583,7 @@ private fun JrwiUpNextBillboard(
     Billboard(
         eyebrow =
             listOfNotNull(
-                    if (next.started) "Up next" else "Newest",
+                    if (next.started || next.following) "Up next" else "Newest",
                     showName?.let { "in $it" },
                 )
                 .joinToString(" "),
@@ -567,6 +644,64 @@ private fun JrwiUpNextBillboard(
 
 private val FEED_WIDTH = 760.dp
 private val CONTINUE_CARD_WIDTH = 280.dp
+
+/**
+ * A card of Up next: the episode or Rolled that follows the last one finished in its show, with a
+ * badge for the version it opens on (or a lock), "Just Rolled With It" or the show's name over its
+ * number and date. A click opens its page; its menu can hide the show from Up next.
+ */
+@Composable
+private fun JrwiUpNextCard(
+    entry: JrwiUpNext,
+    showName: String?,
+    onClick: () -> Unit,
+    onHide: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val navigator = LocalNavigator.current
+    val item = entry.item
+    ContextMenuArea(
+        items = {
+            listOf(
+                ContextMenuItem("Open in new tab") {
+                    navigator.inNewTab()
+                    onClick()
+                },
+                ContextMenuItem("Hide this show from Up next", onHide),
+            )
+        }
+    ) {
+        JrwiItemCard(
+            item = item,
+            onClick = onClick,
+            details =
+                listOfNotNull(
+                        if (entry.rolled) "Just Rolled With It" else showName,
+                        itemDetails(item),
+                    )
+                    .joinToString(" · ")
+                    .ifEmpty { null },
+            modifier = modifier,
+        ) {
+            val audio = entry.version == "audio"
+            JrwiPictureBadge(
+                icon =
+                    when {
+                        item.locked -> "ic_lock"
+                        audio -> "ic_headphones"
+                        else -> "ic_film"
+                    },
+                description =
+                    when {
+                        item.locked -> "Above your tier"
+                        audio -> "Audio"
+                        else -> "Video"
+                    },
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+        }
+    }
+}
 
 // How many posts before the end of the feed the next page is asked for
 private const val FEED_PREFETCH = 5

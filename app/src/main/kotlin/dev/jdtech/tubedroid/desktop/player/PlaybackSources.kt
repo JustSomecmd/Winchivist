@@ -141,8 +141,16 @@ internal data class UpNext(val title: String, val picture: String?)
 /**
  * Where to go after a JRWI episode that a Just Rolled With It is about: the Rolled, [rolledWatched]
  * when it was watched to its end already, and the next episode, null after the show's last.
+ *
+ * With [afterRolled], what ended was a Rolled: [rolled] is then the next Rolled in its tab, null
+ * when there's none that plays here, and [next] the episode after the last one it's about.
  */
-internal data class AfterChoice(val rolled: UpNext, val rolledWatched: Boolean, val next: UpNext?)
+internal data class AfterChoice(
+    val rolled: UpNext?,
+    val rolledWatched: Boolean,
+    val next: UpNext?,
+    val afterRolled: Boolean = false,
+)
 
 /** Where the player's videos come from, and where it reports back to: TubeArchivist or Jellyfin. */
 internal interface PlaybackSource {
@@ -173,8 +181,9 @@ internal interface PlaybackSource {
     suspend fun afterChoice(current: PlayItem): AfterChoice? = null
 
     /**
-     * What was chosen after [current]: its Rolled, or with [rolled] false, the next episode. After
-     * the Rolled, [next] goes on to the episode after [current], not the Rolled's own next.
+     * What was chosen after [current]: its Rolled (or after a Rolled, the next Rolled), or with
+     * [rolled] false, the next episode. After a Rolled chosen at an episode's end, [next] goes on
+     * to the episode after [current], not the Rolled's own next.
      */
     suspend fun choose(current: PlayItem, rolled: Boolean): PlayItem? =
         if (rolled) null else next(current)

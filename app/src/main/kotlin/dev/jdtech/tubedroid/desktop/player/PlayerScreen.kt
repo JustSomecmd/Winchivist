@@ -214,7 +214,13 @@ internal class PlayerSession(
 
     /** Which of the two plays when the time runs out: the Rolled, or else the next episode. */
     val choiceDefaultRolled: Boolean
-        get() = afterChoice?.next == null || settings.afterRolled == AppSettings.AFTER_ROLLED_ROLLED
+        get() {
+            val choice = afterChoice ?: return false
+            if (choice.rolled == null) return false
+            if (choice.next == null) return true
+            val setting = if (choice.afterRolled) settings.afterRolledEnd else settings.afterRolled
+            return setting == AppSettings.AFTER_ROLLED_ROLLED
+        }
 
     private var choiceCountdown: Job? = null
 
@@ -222,7 +228,8 @@ internal class PlayerSession(
     fun choose(rolled: Boolean) {
         val current = item ?: return
         stopChoosing()
-        reportProgress(position, paused = true)
+        // Its play session ends here, rather than being left for Jellyfin to end without a place
+        stopSession(position)
         scope.launch {
             try {
                 val next = source.choose(current, rolled) ?: return@launch
@@ -655,7 +662,8 @@ internal class PlayerSession(
     fun playFromPlaylist(videoId: String) {
         val current = item ?: return
         if (current.id == videoId) return
-        reportProgress(position, paused = true)
+        // Its play session ends here, rather than being left for Jellyfin to end without a place
+        stopSession(position)
         scope.launch {
             try {
                 val picked = source.playlistItem(videoId) ?: return@launch
@@ -833,6 +841,8 @@ internal class PlayerSession(
         settings.streamQuality = quality.key
         val current = item ?: return
         val at = position
+        // The new stream has a play session of its own
+        stopSession(at)
         scope.launch {
             try {
                 val again = source.reload(current, at) ?: return@launch
@@ -877,6 +887,7 @@ internal class PlayerSession(
         subtitleId = player.get("sid")?.toIntOrNull()
         audioId = player.get("aid")?.toIntOrNull()
         val report = report(item.resumeSeconds ?: 0.0, paused = false)
+        sessionOpen = true
         backgroundScope.launch { runCatching { source.started(item, report) } }
     }
 
@@ -934,10 +945,14 @@ internal class PlayerSession(
             // Played again from elsewhere, such as a media key
             val since = pausedAt
             pausedAt = null
+            // A play session ended during a long pause starts again
+            resumeSession()
             if (since != null) playedAgainAfter(now - since)
         } else if (!paused && now - lastReport > PROGRESS_INTERVAL_MS) {
             lastReport = now
             reportProgress(position, paused = false)
+        } else if (paused && sessionOpen && pausedAt?.let { now - it > SESSION_IDLE_MS } == true) {
+            stopIdleSession()
         }
         checkSleep(player, now)
         if (error == null && player.getFlag("idle-active")) {
@@ -988,7 +1003,7 @@ internal class PlayerSession(
     private fun onEnded() {
         val current = item ?: return
         val length = duration.takeIf { it > 0 } ?: position
-        reportProgress(length, paused = true)
+        stopSession(length)
         backgroundScope.launch { runCatching { source.ended(current) } }
         if (sleep?.atEnd == true) {
             // The sleep timer was for the end of this one, so nothing follows it
@@ -1011,7 +1026,8 @@ internal class PlayerSession(
 
     fun playNext() {
         val current = item ?: return
-        reportProgress(position, paused = true)
+        // Its play session ends here, rather than being left for Jellyfin to end without a place
+        stopSession(position)
         scope.launch {
             try {
                 val next = source.next(current) ?: return@launch
@@ -1024,6 +1040,78 @@ internal class PlayerSession(
             } catch (e: Exception) {
                 error = errorText(e)
             }
+        }
+    }
+
+    /**
+     * Whether the source was told the item started and not yet that it stopped: Jellyfin's play
+     * session, which Jellyfin ends by itself 5 to 10 minutes after the last word from it, with no
+     * place, and so marks the item played.
+     */
+    private var sessionOpen = false
+
+    /**
+     * Tells the source the item stopped at [seconds]: Jellyfin's play session ends there, and
+     * TubeArchivist and the archive save the place as at any pause. With no session open, saves the
+     * place as before.
+     */
+    private fun stopSession(seconds: Double) {
+        val current = item ?: return
+        if (!sessionOpen) {
+            reportProgress(seconds, paused = true)
+            return
+        }
+        sessionOpen = false
+        lastReported = seconds
+        val report = report(seconds, paused = true)
+        backgroundScope.launch { runCatching { source.stopped(current, report) } }
+    }
+
+    // Playing again after the session ended during a pause: a new one
+    private fun resumeSession() {
+        if (sessionOpen || loading) return
+        val current = item ?: return
+        sessionOpen = true
+        val report = report(position, paused = false)
+        backgroundScope.launch { runCatching { source.started(current, report) } }
+    }
+
+    /**
+     * Ends the play session of a player left paused, before Jellyfin ends it with no place. Another
+     * device may have gone on from here meanwhile, so its place is asked first, and the player goes
+     * there and ends the session at it, rather than putting this player's older place over it.
+     */
+    private fun stopIdleSession() {
+        val current = item ?: return
+        sessionOpen = false
+        scope.launch {
+            val newer =
+                try {
+                    withTimeoutOrNull(CATCH_UP_WAIT_MS) {
+                        withContext(Dispatchers.IO) { source.newerPlace(current) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            // Played again or something else loaded meanwhile: that player's reports go on
+            if (item?.id != current.id || !paused || sessionOpen) return@launch
+            val at =
+                newer
+                    ?.takeIf { abs(it - position) >= CATCH_UP_NEAR_SECONDS }
+                    ?.also { place ->
+                        seekTo(place)
+                        val text = "Went to ${formatDuration(place)}, where another device left off"
+                        notice = text
+                        scope.launch {
+                            delay(NOTICE_MS)
+                            if (notice == text) notice = null
+                        }
+                    } ?: position
+            lastReported = at
+            val report = report(at, paused = true)
+            backgroundScope.launch { runCatching { source.stopped(current, report) } }
         }
     }
 
@@ -1056,6 +1144,7 @@ internal class PlayerSession(
         // one loads, as mpv's place can then still be the last one's
         val last = if (loading) null else player.getDouble("time-pos") ?: position.takeIf { it > 0 }
         val current = item
+        sessionOpen = false
         if (last != null && current != null) {
             val report = report(last, paused = true)
             backgroundScope.launch { runCatching { source.stopped(current, report) } }
@@ -1065,6 +1154,12 @@ internal class PlayerSession(
 
     companion object {
         private const val PROGRESS_INTERVAL_MS = 10_000L
+
+        /**
+         * How long a paused player keeps its play session: under the 5 minutes after which
+         * Jellyfin's check for idle sessions (every 5 minutes) ends one by itself.
+         */
+        private const val SESSION_IDLE_MS = 4 * 60_000L
         val SPEEDS = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
 
         /** The audio player's speeds, which go further, as a podcast app's do. */

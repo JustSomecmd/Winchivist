@@ -5,12 +5,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,10 +28,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +67,7 @@ import dev.jdtech.tubedroid.desktop.ui.Tooltip
 import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import dev.jdtech.tubedroid.desktop.ui.formatSize
 import java.io.File
+import kotlinx.coroutines.CancellationException
 
 // What Winchivist downloaded to this PC and keeps track of: a page for TubeArchivist's videos by
 // channel, and one for the archive's episodes by show, each with what's still on its way at the top
@@ -87,8 +94,27 @@ fun JrwiOnThisPcScreen() {
     }
 }
 
-/** What's listed under one heading: a channel's videos, or a show's episodes. */
-private data class KeptGroup(val name: String, val route: Route?, val items: List<Kept>)
+/**
+ * What's listed under one heading: a channel's videos, or a show's episodes. [id] is the channel's
+ * or the show's, for its picture.
+ */
+private data class KeptGroup(
+    val name: String,
+    val route: Route?,
+    val items: List<Kept>,
+    val id: String? = null,
+)
+
+// Which sections are open, kept while the page is
+private class OpenSections {
+    val open = mutableStateMapOf<String, Boolean>()
+}
+
+// The pictures over the sections: each show's from the archive, each channel's banner from
+// TubeArchivist, read once while the page is, and nothing for one that can't be read
+private class SectionPictures {
+    val pictures = mutableStateMapOf<String, String?>()
+}
 
 @Composable
 private fun OnThisPc(service: String) {
@@ -96,13 +122,44 @@ private fun OnThisPc(service: String) {
     val navigator = LocalNavigator.current
     val archive = service == Kept.JRWI
     val grid = rememberPageModel("on-this-pc-$service") { LazyGridState() }
+    // What was deleted in Explorer since stops showing here
+    LaunchedEffect(Unit) { app.downloads.recheck() }
     val whole = app.downloads.onThisPc(service)
     val coming = app.downloads.unfinished(service)
     val groups = remember(whole, archive) { grouped(whole, archive) }
-    Box(modifier = Modifier.fillMaxSize()) {
+    val sections = rememberPageModel("on-this-pc-open-$service") { OpenSections() }
+    val pictures = rememberPageModel("on-this-pc-pictures-$service") { SectionPictures() }
+    LaunchedEffect(groups.map { it.id }) {
+        groups
+            .mapNotNull { it.id }
+            .filter { it !in pictures.pictures }
+            .forEach { id ->
+                pictures.pictures[id] =
+                    try {
+                        if (archive) {
+                            app.jrwi
+                                .loadShows()
+                                .firstOrNull { it.id == id }
+                                ?.let { show -> show.banner ?: show.image ?: show.poster }
+                        } else {
+                            app.api.getChannel(id).bannerUrl
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+            }
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // How many cards the grid puts in a row, as its adaptive columns work it out
+        val columns =
+            ((maxWidth - PagePadding * 2 + Spacings.medium) / (CARD_MIN_WIDTH + Spacings.medium))
+                .toInt()
+                .coerceAtLeast(1)
         LazyVerticalGrid(
             state = grid,
-            columns = GridCells.Adaptive(minSize = 240.dp),
+            columns = GridCells.Adaptive(minSize = CARD_MIN_WIDTH),
             contentPadding = PaddingValues(PagePadding),
             horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
             verticalArrangement = Arrangement.spacedBy(Spacings.medium),
@@ -132,11 +189,23 @@ private fun OnThisPc(service: String) {
                     )
                 }
             }
+            // Each section folded to one row of its downloads until its heading is clicked
             groups.forEach { group ->
+                val folds = group.items.size > columns
+                val open = folds && sections.open[group.name] == true
                 item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }) {
-                    GroupHeading(group, navigator)
+                    GroupHeading(
+                        group = group,
+                        picture = group.id?.let { pictures.pictures[it] },
+                        archive = archive,
+                        folds = folds,
+                        open = open,
+                        onToggle = { sections.open[group.name] = !open },
+                        onOpenPage = { group.route?.let(navigator::open) },
+                    )
                 }
-                items(group.items, key = { it.id }) { kept -> KeptCard(kept, archive) }
+                val shown = if (folds && !open) group.items.take(columns) else group.items
+                items(shown, key = { it.id }) { kept -> KeptCard(kept, archive) }
             }
         }
         GridScrollbar(grid)
@@ -269,32 +338,100 @@ private fun RowButton(icon: String, label: String, onClick: () -> Unit) {
     }
 }
 
-/** A channel's or a show's name over its downloads. A click opens its page. */
+/**
+ * A channel's or a show's heading over its downloads: a strip with its banner, darkened from the
+ * left, its name, how many downloads and their size, a button to its page, and with [folds] a
+ * chevron. A click on the strip opens the section to all its downloads or folds it to a row. With
+ * no picture, the same on the page's own colour.
+ */
 @Composable
-private fun GroupHeading(group: KeptGroup, navigator: Navigator) {
+private fun GroupHeading(
+    group: KeptGroup,
+    picture: String?,
+    archive: Boolean,
+    folds: Boolean,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onOpenPage: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     val size = group.items.sumOf { it.size ?: 0L }
-    Row(
-        verticalAlignment = Alignment.Bottom,
-        modifier = Modifier.padding(top = Spacings.medium),
+    val shape = if (archive) JrwiShape else RoundedCornerShape(10.dp)
+    val onPicture = picture != null
+    val text = if (onPicture) Color.White else colors.onSurface
+    val muted = if (onPicture) Color.White.copy(alpha = 0.8f) else colors.onSurfaceVariant
+    Box(
+        modifier =
+            Modifier.padding(top = Spacings.medium)
+                .fillMaxWidth()
+                .height(HEADING_HEIGHT)
+                .clip(shape)
+                .background(colors.surfaceContainer)
+                .clickable(enabled = folds, onClick = onToggle)
     ) {
-        Text(
-            text = group.name,
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier =
-                Modifier.weight(1f, fill = false).clickable(enabled = group.route != null) {
-                    group.route?.let(navigator::open)
-                },
-        )
-        Spacer(Modifier.width(Spacings.medium))
-        Text(
-            text = "${group.items.size} · ${formatSize(size, true)}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (picture != null) {
+            if (archive) {
+                JrwiImage(path = picture, modifier = Modifier.fillMaxSize())
+            } else {
+                TaImage(path = picture, modifier = Modifier.fillMaxSize())
+            }
+            Box(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to Color.Black.copy(alpha = 0.85f),
+                                0.6f to Color.Black.copy(alpha = 0.35f),
+                                1f to Color.Black.copy(alpha = 0.15f),
+                            )
+                        )
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize().padding(horizontal = Spacings.large),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = group.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${counted(group.items.size, "download")} · ${formatSize(size, true)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = muted,
+                )
+            }
+            if (group.route != null) {
+                TextButton(onClick = onOpenPage) {
+                    Text(if (archive) "Open show" else "Open channel", color = text)
+                }
+            }
+            if (folds) {
+                Tooltip(if (open) "Show one row" else "Show all ${group.items.size}") {
+                    IconButton(onClick = onToggle) {
+                        AppIcon(
+                            name = "ic_chevron_down",
+                            contentDescription = if (open) "Fold" else "Open",
+                            tint = text,
+                            modifier = Modifier.size(22.dp).rotate(if (open) 180f else 0f),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
+
+/** How narrow a card can be: the grid fits as many as it can across. */
+private val CARD_MIN_WIDTH = 240.dp
+
+/** How tall a section's heading is. */
+private val HEADING_HEIGHT = 84.dp
 
 /** One download as a card: its picture and length, its name and its size. */
 @Composable
@@ -445,6 +582,7 @@ private fun grouped(whole: List<Kept>, archive: Boolean): List<KeptGroup> =
                             .thenByDescending { it.added }
                     )
                 }
-            KeptGroup(name, route, sorted)
+            val id = if (archive) first.episode?.showId else first.groupId
+            KeptGroup(name, route, sorted, id)
         }
         .sortedBy { it.name.lowercase() }

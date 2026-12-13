@@ -34,6 +34,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     var afterRolled: String by stored<String>("after_rolled", AFTER_ROLLED_NEXT)
 
     /**
+     * What plays after a Just Rolled With It, when nothing's chosen in time: [AFTER_ROLLED_NEXT],
+     * the episode after those it's about, or [AFTER_ROLLED_ROLLED], the next Rolled.
+     */
+    var afterRolledEnd: String by stored<String>("after_rolled_end", AFTER_ROLLED_NEXT)
+
+    /**
      * Whether the player's controls float over the video, as on Jellyfin, rather than sit above and
      * below it.
      */

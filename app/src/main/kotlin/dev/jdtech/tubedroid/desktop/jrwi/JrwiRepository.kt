@@ -729,6 +729,30 @@ class JrwiRepository(
         }
     }
 
+    /**
+     * The episode after the last one the Just Rolled With It [rolled] is about, as the video or,
+     * with [audio], the audio plays: where to go on to when a Rolled ends. Null when it covers
+     * none, after the show's last episode, without the feature, and while the archive can't be
+     * reached.
+     */
+    suspend fun episodeAfterRolled(rolled: JrwiItem, audio: Boolean): JrwiItem? {
+        val last = rolled.covers.lastOrNull() ?: return null
+        if (api.has(JrwiFeature.ROLLED) == false) return null
+        return try {
+            api.getAfter(last, kind = if (audio) "audio" else "video").next
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Whether the picture at [url] can be shown while the archive can't be reached: kept on this PC
+     * with a download.
+     */
+    fun pictureKept(url: String?): Boolean = kept?.local(url) != null
+
     // Transcripts: the last two read, for a while, so one that gets timed meanwhile is read again
 
     private class KeptTranscript(val transcript: JrwiTranscript, val at: Long)

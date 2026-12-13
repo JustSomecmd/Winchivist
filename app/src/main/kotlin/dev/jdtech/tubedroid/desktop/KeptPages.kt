@@ -20,6 +20,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -223,6 +224,24 @@ class KeptPages(
                 ?.let { write(transcriptKey(id), JrwiTranscript.serializer(), it, keys) }
         }
         keepFile(jrwi.fileUrl(item.thumbnail), keys)
+        // The show's picture for audio players, which the audio player shows first (v0.37)
+        if (kept.audio) keepFile(jrwi.fileUrl(item.audio?.image), keys)
+    }
+
+    // Downloads whose audio player picture is being fetched this session, so each is asked once
+    private val pictureAsked = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * An audio download made before the show's picture for audio players was kept with it, or whose
+     * show has another one now, keeps it as the episode is read with a connection.
+     */
+    private fun keepAudioPicture(item: JrwiItem) {
+        val url = jrwi.fileUrl(item.audio?.image) ?: return
+        if (local(url) != null) return
+        val kept =
+            downloads.all().firstOrNull { it.audio && it.whole && it.episode?.item == item.id }
+                ?: return
+        if (pictureAsked.add(kept.id)) keepLater(kept.id)
     }
 
     /** The first pages of comments, each under [key] of its number. */
@@ -388,6 +407,7 @@ class KeptPages(
                 return kept
             }
         if (shownAsKept) onKept()
+        if (!madeUp) keepAudioPicture(item)
         // Kept under each of its posts, so each is as it is now
         val keys = item.posts().map { itemKey(it) }.filter { names.containsKey(it) }
         if (keys.isNotEmpty() && !madeUp) {
