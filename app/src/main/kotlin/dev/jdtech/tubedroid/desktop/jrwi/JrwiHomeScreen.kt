@@ -77,7 +77,6 @@ import dev.jdtech.tubedroid.desktop.ui.listTop
 import dev.jdtech.tubedroid.desktop.ui.opensTabs
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
