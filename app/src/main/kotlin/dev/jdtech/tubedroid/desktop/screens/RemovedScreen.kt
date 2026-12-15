@@ -115,7 +115,7 @@ class RemovedModel(
     private suspend fun searched(): TaPage<TaVideo> {
         val stats =
             try {
-                api.getVideoStats().inactive?.count
+                api.getVideoStats().inactive?.count?.toInt()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

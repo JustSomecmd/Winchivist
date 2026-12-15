@@ -11,7 +11,6 @@ import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import java.io.IOException
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
