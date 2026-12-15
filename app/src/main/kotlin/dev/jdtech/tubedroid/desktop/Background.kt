@@ -3,6 +3,7 @@ package dev.jdtech.tubedroid.desktop
 import dev.jdtech.jellyfin.coordinator.CoordinatorEventType
 import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.coordinator.CoordinatorJellyfinItem
+import dev.jdtech.jellyfin.coordinator.CoordinatorRemovedVideo
 import dev.jdtech.jellyfin.tubearchivist.TaTaskResult
 import dev.jdtech.tubedroid.desktop.player.episodeTitle
 import java.io.File
@@ -50,9 +51,25 @@ class BackgroundChecks(private val app: AppGraph) {
             launch {
                 val waiting = mutableListOf<CoordinatorJellyfinItem>()
                 var settle: Job? = null
+                // Videos found removed come one event each after a read, so told together too
+                val removed = mutableListOf<CoordinatorRemovedVideo>()
+                var removedSettle: Job? = null
                 app.live.coordinatorEvents.collect { event ->
                     when (event.type) {
                         CoordinatorEventType.TA_BLOCKED -> notices.blocked(event)
+                        CoordinatorEventType.VIDEO_REMOVED -> {
+                            val video = event.removed ?: return@collect
+                            synchronized(removed) { removed += video }
+                            removedSettle?.cancel()
+                            removedSettle = launch {
+                                delay(ADDED_SETTLE_MS)
+                                val videos =
+                                    synchronized(removed) {
+                                        removed.toList().also { removed.clear() }
+                                    }
+                                notices.removed(videos.distinctBy { it.youtubeId })
+                            }
+                        }
                         CoordinatorEventType.JELLYFIN_ITEM_ADDED -> {
                             val item = event.jellyfinItem ?: return@collect
                             synchronized(waiting) { waiting += item }

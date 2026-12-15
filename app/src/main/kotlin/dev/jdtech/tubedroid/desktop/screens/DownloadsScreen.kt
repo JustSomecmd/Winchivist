@@ -127,7 +127,9 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
                 val told =
                     withTimeoutOrNull(TOLD_WAIT_MS) {
                         live.coordinatorEvents.first {
-                            it.type.startsWith("video_") ||
+                            // video_removed (v0.7) isn't a download
+                            (it.type.startsWith("video_") &&
+                                it.type != CoordinatorEventType.VIDEO_REMOVED) ||
                                 it.type == CoordinatorEventType.TA_BLOCKED
                         }
                     }

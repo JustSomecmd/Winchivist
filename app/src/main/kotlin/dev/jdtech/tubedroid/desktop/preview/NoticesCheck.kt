@@ -80,8 +80,32 @@ internal fun checkCoordinatorNotices() {
     notices.items(listOf(item("f", "Movie", "Another film")))
     expect(told.size == 4) { "nothing new is told with its switch off" }
 
+    // Removed from YouTube (v0.7)
+    told.clear()
+    fun removed(id: String, title: String) =
+        event(
+                20,
+                CoordinatorEventType.VIDEO_REMOVED,
+                """{"youtube_id": "$id", "title": "$title", "channel": "A channel"}""",
+            )
+            .removed!!
+    notices.removed(listOf(removed("y1", "Gone")))
+    expect(told.last() == (CoordinatorNotices.REMOVED_TITLE to "Gone · A channel")) {
+        "a removed video is told with its title and channel, and it was ${told.last()}"
+    }
+    notices.removed(listOf(removed("y2", "One"), removed("y3", "Two")))
+    expect(told.last() == ("2 videos removed from YouTube" to "One, Two")) {
+        "several are told together, and it was ${told.last()}"
+    }
+    settings.notifyRemoved = false
+    notices.removed(listOf(removed("y4", "Three")))
+    expect(told.size == 2) { "nothing removed is told with its switch off" }
+
     node.removeNode()
-    println("Coordinator notices check passed: bot detection told once, new items as Jellyfin's")
+    println(
+        "Coordinator notices check passed: bot detection told once, new items as Jellyfin's, " +
+            "removed videos told"
+    )
 }
 
 private fun event(id: Long, type: String, data: String) =

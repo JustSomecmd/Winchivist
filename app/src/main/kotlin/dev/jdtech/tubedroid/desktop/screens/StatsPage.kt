@@ -53,6 +53,8 @@ import dev.jdtech.jellyfin.tubearchivist.TaDownloadStats
 import dev.jdtech.jellyfin.tubearchivist.TaVideoStats
 import dev.jdtech.jellyfin.tubearchivist.TaVideoTotals
 import dev.jdtech.jellyfin.tubearchivist.TaWatchStats
+import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.BlockPage
 import dev.jdtech.tubedroid.desktop.ui.Spacings
@@ -400,7 +402,25 @@ private fun TaVideoTypesCard(videos: TaVideoStats, metricSizes: Boolean) {
             ?.takeIf { it.count > 0 }
             ?.let { removed ->
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                TaTotalsLine("Removed from YouTube", removed, metricSizes)
+                // Opens every one of them
+                val navigator = LocalNavigator.current
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier.clip(MaterialTheme.shapes.small).clickable {
+                            navigator.open(Route.Removed)
+                        },
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        TaTotalsLine("Removed from YouTube", removed, metricSizes)
+                    }
+                    AppIcon(
+                        name = "ic_chevron_right",
+                        contentDescription = "Show them",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                    )
+                }
             }
     }
 }

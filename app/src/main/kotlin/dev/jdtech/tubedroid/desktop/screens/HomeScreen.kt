@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorEventType
+import dev.jdtech.jellyfin.coordinator.CoordinatorWatchLater
 import dev.jdtech.jellyfin.tubearchivist.TA_WATCH_LATER
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
@@ -40,6 +42,7 @@ import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.Section
 import dev.jdtech.tubedroid.desktop.WatchHistory
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
@@ -84,6 +87,8 @@ class HomeModel(
     private val scope: CoroutineScope,
     /** The media coordinator's side of progress, when one is set up. */
     private val sync: ProgressSync? = null,
+    /** The media coordinator, for Watch Later's playlist and count (contract v0.7). */
+    private val coordinator: Coordinator? = null,
 ) {
     var featured by mutableStateOf<List<TaChannel>>(emptyList())
         private set
@@ -130,6 +135,11 @@ class HomeModel(
      */
     fun loadWatchLater() {
         scope.launch {
+            // The coordinator's count, the same on every device, when it keeps one
+            coordinator?.watchLater()?.let {
+                takeWatchLater(it)
+                return@launch
+            }
             try {
                 val found = api.findCustomPlaylist(TA_WATCH_LATER)
                 watchLater = found
@@ -142,6 +152,17 @@ class HomeModel(
                 // Looked up again when the button is clicked. The tally stays as it was
             }
         }
+    }
+
+    /** Watch Later as the coordinator has it, from its answer or its `watch_later_changed`. */
+    fun takeWatchLater(told: CoordinatorWatchLater) {
+        val id = told.playlistId
+        watchLater =
+            if (id == null) null
+            else
+                watchLater?.takeIf { it.id == id }
+                    ?: TaPlaylist(id = id, name = told.name.orEmpty())
+        watchLaterLeft = told.unwatched.takeIf { id != null }
     }
 
     /**
@@ -173,6 +194,8 @@ class HomeModel(
                 api.findCustomPlaylist(TA_WATCH_LATER) ?: api.createCustomPlaylist(TA_WATCH_LATER)
             watchLater = playlist
             onOpen(playlist.id)
+            // Every device's button finds it at once
+            coordinator?.watchLaterChanged(playlist.name)?.let(::takeWatchLater)
         }
     }
 
@@ -197,6 +220,14 @@ class HomeModel(
         loadWatchLater()
         scope.launch {
             try {
+                // The coordinator's pick, the same on every device for the day (contract v0.7)
+                coordinator?.featuredChannels(FEATURED_COUNT * 2)?.let { picked ->
+                    val withArt = picked.filter { it.tvArtUrl != null || it.bannerUrl != null }
+                    if (withArt.isNotEmpty()) {
+                        featured = withArt.take(FEATURED_COUNT)
+                        return@launch
+                    }
+                }
                 val first = api.getChannels(page = 1)
                 val lastPage = first.paginate?.lastPage ?: 1
                 val other =
@@ -370,9 +401,17 @@ fun HomeScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("home") { scope ->
-            HomeModel(app.api, app.history, app.jellyfin, scope, app.progress)
+            HomeModel(app.api, app.history, app.jellyfin, scope, app.progress, app.coordinator)
         }
     LaunchedEffect(Unit) { model.onShown() }
+    // Watch Later's count as it changes, from any device (contract v0.7)
+    LaunchedEffect(Unit) {
+        app.live.coordinatorEvents.collect { event ->
+            event.watchLater
+                ?.takeIf { event.type == CoordinatorEventType.WATCH_LATER_CHANGED }
+                ?.let(model::takeWatchLater)
+        }
+    }
     val openPlaylist: (String) -> Unit = { navigator.open(Route.Playlist(it)) }
     Column(modifier = Modifier.fillMaxSize()) {
         PageBar(title = "Home", onBack = null) { RefreshButton(onClick = model::refresh) }

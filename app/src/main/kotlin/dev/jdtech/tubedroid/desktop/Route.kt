@@ -27,6 +27,9 @@ sealed interface Route {
 
     data object Queue : Route
 
+    /** Every video TubeArchivist marks as removed from YouTube. */
+    data object Removed : Route
+
     data object JellyfinHome : Route
 
     data object JellyfinMovies : Route

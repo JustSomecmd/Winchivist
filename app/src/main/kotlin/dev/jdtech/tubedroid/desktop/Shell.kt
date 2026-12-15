@@ -89,6 +89,7 @@ import dev.jdtech.tubedroid.desktop.screens.OnThisPcScreen
 import dev.jdtech.tubedroid.desktop.screens.PlaylistScreen
 import dev.jdtech.tubedroid.desktop.screens.PlaylistsScreen
 import dev.jdtech.tubedroid.desktop.screens.QueueScreen
+import dev.jdtech.tubedroid.desktop.screens.RemovedScreen
 import dev.jdtech.tubedroid.desktop.screens.SearchScreen
 import dev.jdtech.tubedroid.desktop.screens.SearchService
 import dev.jdtech.tubedroid.desktop.screens.SettingsScreen
@@ -769,6 +770,7 @@ private fun PageContent(route: Route) {
         Route.Search -> SearchScreen(start = null)
         Route.Stats -> StatsScreen()
         Route.Queue -> QueueScreen()
+        Route.Removed -> RemovedScreen()
         Route.JellyfinHome -> JellyfinHomeScreen()
         Route.JellyfinMovies -> JellyfinLibraryScreen(movies = true)
         Route.JellyfinShows -> JellyfinLibraryScreen(movies = false)

@@ -156,6 +156,9 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     /** A Windows notification when YouTube's bot detection stops a TubeArchivist task. */
     var notifyBots: Boolean by storedBoolean("notify_bots", true)
 
+    /** A Windows notification when the coordinator finds a video taken off YouTube. */
+    var notifyRemoved: Boolean by storedBoolean("notify_removed", true)
+
     /** Whether closing the window leaves Winchivist running in the system tray. */
     var keepInTray: Boolean by storedBoolean("keep_in_tray", false)
 

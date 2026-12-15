@@ -59,6 +59,7 @@ import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -104,6 +105,8 @@ class VideoModel(
     val videoId: String,
     /** The media coordinator's side of progress, when one is set up. */
     private val sync: ProgressSync? = null,
+    /** The media coordinator, told when Watch Later changes (contract v0.7). */
+    private val coordinator: Coordinator? = null,
 ) {
     var video by mutableStateOf<TaVideo?>(null)
         private set
@@ -211,6 +214,7 @@ class VideoModel(
                 onMessage(
                     if (inPlaylist) "Added to ${playlist.name}" else "Taken out of ${playlist.name}"
                 )
+                coordinator?.watchLaterChanged(playlist.name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -226,6 +230,7 @@ class VideoModel(
                 val withVideo = api.addToCustomPlaylist(created.id, videoId)
                 customPlaylists = customPlaylists.orEmpty() + withVideo
                 onMessage("Made ${created.name} and added the video")
+                coordinator?.watchLaterChanged(created.name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -263,7 +268,7 @@ fun VideoScreen(videoId: String, playlistId: String?) {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("video") { scope ->
-            VideoModel(app.api, app.pages, scope, videoId, app.progress)
+            VideoModel(app.api, app.pages, scope, videoId, app.progress, app.coordinator)
         }
     val canGoBack = LocalCanGoBack.current
     PageName(model.video?.title)

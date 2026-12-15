@@ -1013,6 +1013,18 @@ private fun NotificationSettings(settings: AppSettings) {
         onChange = { settings.notifyBots = it },
         enabled = settings.isConfigured,
     )
+    SwitchRow(
+        title = "Videos removed from YouTube",
+        subtitle =
+            if (settings.isCoordinatorConfigured) {
+                "When the media coordinator finds that a video in TubeArchivist was taken off YouTube"
+            } else {
+                "Needs the media coordinator, which is under Servers"
+            },
+        checked = settings.notifyRemoved && settings.isCoordinatorConfigured,
+        onChange = { settings.notifyRemoved = it },
+        enabled = settings.isCoordinatorConfigured,
+    )
 }
 
 /** Staying in the tray and starting with Windows, both off until switched on here. */

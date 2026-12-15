@@ -3,9 +3,15 @@ package dev.jdtech.tubedroid.desktop.coordinator
 import dev.jdtech.jellyfin.coordinator.CoordinatorApi
 import dev.jdtech.jellyfin.coordinator.CoordinatorApiException
 import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.coordinator.CoordinatorPing
+import dev.jdtech.jellyfin.coordinator.CoordinatorWatchLater
+import dev.jdtech.jellyfin.tubearchivist.TA_WATCH_LATER
+import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import java.io.IOException
+import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -39,6 +45,49 @@ class Coordinator(config: CoordinatorConfig) {
      */
     suspend fun has(feature: String, fresh: Boolean = false): Boolean =
         api.isConfigured && api.has(feature, fresh)
+
+    /**
+     * Watch Later as the coordinator last read it (contract v0.7), or null when it can't say: no
+     * coordinator, no `watch_later`, or no answer. A null `playlistId` in what it gives means
+     * TubeArchivist has no playlist named Watch Later.
+     */
+    suspend fun watchLater(): CoordinatorWatchLater? = quietly {
+        if (has(CoordinatorFeature.WATCH_LATER)) api.getWatchLater() else null
+    }
+
+    /**
+     * Tells the coordinator Watch Later may have changed, after a video was put in or taken out of
+     * the playlist named [name], or it was made, so every device's count follows at once. Answers
+     * the new counts, or null when there's nothing to tell or no answer.
+     */
+    suspend fun watchLaterChanged(name: String): CoordinatorWatchLater? {
+        if (!name.trim().equals(TA_WATCH_LATER, ignoreCase = true)) return null
+        return quietly {
+            if (has(CoordinatorFeature.WATCH_LATER)) api.watchLaterChanged() else null
+        }
+    }
+
+    /**
+     * [count] channels the coordinator picks at random (contract v0.7), the same ones on every
+     * device for the day, or null when it can't say.
+     */
+    suspend fun featuredChannels(count: Int): List<TaChannel>? = quietly {
+        if (has(CoordinatorFeature.FEATURED_CHANNELS)) {
+            api.getFeaturedChannels(count = count, seed = LocalDate.now().toString()).channels.map {
+                it.channel
+            }
+        } else null
+    }
+
+    // What the coordinator answers is extra: without it Winchivist looks for itself
+    private suspend fun <T> quietly(ask: suspend () -> T?): T? =
+        try {
+            ask()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
     /** Asks the coordinator in Settings what it is and has, and whose the token is. */
     suspend fun ping(): CoordinatorPing =

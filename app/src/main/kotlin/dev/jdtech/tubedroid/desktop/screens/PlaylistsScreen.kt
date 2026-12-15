@@ -22,6 +22,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.GridScrollbar
 import dev.jdtech.tubedroid.desktop.ui.ListFooter
@@ -44,7 +45,12 @@ enum class PlaylistsTab(val label: String, val type: String?) {
     YOUTUBE("From YouTube", "regular"),
 }
 
-class PlaylistsModel(private val api: TaApi, private val scope: CoroutineScope) {
+class PlaylistsModel(
+    private val api: TaApi,
+    private val scope: CoroutineScope,
+    /** The media coordinator, told when Watch Later is made (contract v0.7). */
+    private val coordinator: Coordinator? = null,
+) {
     var tab by mutableStateOf(PlaylistsTab.ALL)
 
     val lists =
@@ -66,8 +72,9 @@ class PlaylistsModel(private val api: TaApi, private val scope: CoroutineScope) 
 
     fun create(name: String, onDone: (String) -> Unit) =
         run(onDone) {
-            api.createCustomPlaylist(name)
+            val made = api.createCustomPlaylist(name)
             lists.values.forEach { it.reload() }
+            coordinator?.watchLaterChanged(made.name)
             "Made the playlist $name"
         }
 
@@ -90,7 +97,8 @@ class PlaylistsModel(private val api: TaApi, private val scope: CoroutineScope) 
 fun PlaylistsScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
-    val model = rememberPageModel("playlists") { scope -> PlaylistsModel(app.api, scope) }
+    val model =
+        rememberPageModel("playlists") { scope -> PlaylistsModel(app.api, scope, app.coordinator) }
     var dialog by remember { mutableStateOf<PlaylistsDialog?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {

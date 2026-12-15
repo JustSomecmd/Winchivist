@@ -219,6 +219,8 @@ private fun render(args: Array<String>) {
         capture("search")
         shell.select(Section.STATS)
         capture("stats")
+        shell.open(Route.Removed)
+        capture("removed")
         shell.select(Section.QUEUE)
         capture("queue")
         shell.select(Section.ON_THIS_PC)
@@ -1020,11 +1022,20 @@ private class SampleServer {
                 json.encodeToString(
                     TaSearchResponse.serializer(),
                     TaSearchResponse(
-                        TaSearchResults(
-                            videos = SampleData.videos.take(5),
-                            channels = SampleData.channels.take(2),
-                            playlists = SampleData.playlists.take(2),
-                        )
+                        // What TubeArchivist marks as removed from YouTube
+                        if ("active" in query) {
+                            TaSearchResults(
+                                videos =
+                                    SampleData.videos.drop(3).take(4).map {
+                                        it.copy(active = false)
+                                    }
+                            )
+                        } else
+                            TaSearchResults(
+                                videos = SampleData.videos.take(5),
+                                channels = SampleData.channels.take(2),
+                                playlists = SampleData.playlists.take(2),
+                            )
                     ),
                 )
             "stats" ->
