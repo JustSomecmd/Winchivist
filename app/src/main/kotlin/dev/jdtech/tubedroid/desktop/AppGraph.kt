@@ -9,11 +9,15 @@ import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
+import dev.jdtech.tubedroid.desktop.coordinator.SharedSettingsSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiDownloader
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiRepository
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -43,7 +47,11 @@ class AppGraph(val settings: AppSettings) {
         }
     val pages = KeptPages(settings, downloads, api, jrwi.api) { jrwi.takeHeld(it) }
     val updates = Updates()
-    val history = WatchHistory(settings, store = { jellyfin.playlistSessionStore })
+    val history =
+        WatchHistory(settings, store = { jellyfin.playlistSessionStore }, coordinator = coordinator)
+    /** The settings shared with the phone through the coordinator. */
+    val sharedSettings =
+        SharedSettingsSync(settings, coordinator, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     val jrwiDownloads = JrwiDownloader(this)
     val audio = AudioPlayer(this)
     val compute = ComputeBox(this)

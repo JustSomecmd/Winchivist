@@ -179,8 +179,26 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     var botCheckedSince: String? by stored<String?>("bot_checked_since", null)
     var botSeen: String? by stored<String?>("bot_seen", null)
 
-    /** The accent preset, by the same names as the phone app. */
+    /**
+     * The accent preset, by the same names as the phone app, or a colour of its own as `#RRGGBB`
+     * (taken from the phone through the coordinator's shared settings).
+     */
     var accent: String by stored<String>("accent", "tubearchivist")
+
+    /**
+     * Told the stored key of each setting changed here, after it's changed: how the coordinator's
+     * shared settings learn of a change on this PC.
+     */
+    @Volatile var onChange: ((String) -> Unit)? = null
+
+    /**
+     * What the coordinator's shared settings last agreed with this PC, and the changes made here
+     * since, as SharedSettingsSync keeps them.
+     */
+    var sharedSettingsState: String? by stored<String?>("shared_settings_state", null)
+
+    /** The groups of shared settings kept for this PC alone, by name, comma-separated. */
+    var sharedSettingsLocal: String by stored<String>("shared_settings_local", "")
 
     /** Whether TubeArchivist is set up. */
     val isConfigured: Boolean
@@ -274,7 +292,9 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
                 value: T,
             ) {
                 if (value == null) prefs.remove(key) else prefs.put(key, value)
+                val before = state.value
                 state.value = value
+                if (before != value) onChange?.invoke(key)
             }
         }
 
@@ -290,7 +310,9 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
                 value: Int,
             ) {
                 prefs.putInt(key, value)
+                val before = state
                 state = value
+                if (before != value) onChange?.invoke(key)
             }
         }
 
@@ -307,7 +329,9 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
                 value: Boolean,
             ) {
                 prefs.putBoolean(key, value)
+                val before = state
                 state = value
+                if (before != value) onChange?.invoke(key)
             }
         }
 

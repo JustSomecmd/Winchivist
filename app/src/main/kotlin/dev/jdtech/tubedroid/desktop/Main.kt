@@ -99,6 +99,8 @@ fun main(args: Array<String>) {
     // One stream from the coordinator and one from the archiver, for every page and tab
     graph.live.start()
     graph.progress.start()
+    graph.sharedSettings.start(graph.live.coordinatorEvents)
+    graph.history.follow(graph.live.coordinatorEvents)
 
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)

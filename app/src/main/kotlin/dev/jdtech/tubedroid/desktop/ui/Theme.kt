@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -84,6 +85,19 @@ val accentSeeds =
         "pink" to Color(0xFFD81B60),
     )
 
+/** A colour of one's own as `#RRGGBB`, as the phone keeps it, or null for anything else. */
+fun accentFromHex(text: String): Color? {
+    if (text.length != 7 || text[0] != '#') return null
+    val rgb = text.substring(1).toLongOrNull(16) ?: return null
+    return Color(0xFF000000 or rgb)
+}
+
+/** A colour as `#RRGGBB`. */
+fun Color.toHex(): String {
+    val rgb = (toArgb() and 0xFFFFFF)
+    return "#%06X".format(rgb)
+}
+
 @Composable
 fun TubedroidTheme(accent: String, content: @Composable () -> Unit) {
     val scheme = remember(accent) { darkScheme.withAccent(accent) }
@@ -105,7 +119,7 @@ private val scrollbars =
 
 /** The dark scheme with its accent colors made from a preset, as the phone app does. */
 private fun ColorScheme.withAccent(accent: String): ColorScheme {
-    val seed = accentSeeds[accent] ?: return this
+    val seed = accentSeeds[accent] ?: accentFromHex(accent) ?: return this
     val (hue, saturation, _) = seed.toHsl()
 
     fun tone(lightness: Float, saturationScale: Float = 1f): Color =

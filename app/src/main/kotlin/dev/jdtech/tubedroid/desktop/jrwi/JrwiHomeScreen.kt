@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +77,7 @@ import dev.jdtech.tubedroid.desktop.ui.listTop
 import dev.jdtech.tubedroid.desktop.ui.opensTabs
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ceil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -578,6 +580,8 @@ private fun JrwiUpNextBillboard(
     modifier: Modifier,
 ) {
     val navigator = LocalNavigator.current
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
     val item = next.item
     val length = next.length?.takeIf { it > 0 }
     Billboard(
@@ -621,7 +625,31 @@ private fun JrwiUpNextBillboard(
                 BillboardPlay(
                     label = if (next.audio) "Play video" else resume,
                     accent = JrwiPurple.Accent,
-                    onClick = { navigator.play(PlayerRequest.Jrwi(item.id, audio = false)) },
+                    // As the episode's page plays it: from Jellyfin or TubeArchivist when they have
+                    // the video, and from the archive only when neither does
+                    onClick = {
+                        scope.launch {
+                            val request =
+                                try {
+                                    val whole =
+                                        try {
+                                            app.jrwi.item(item.video?.postId ?: item.id)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            item
+                                        }
+                                    app.jrwi.videoRequest(whole)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    navigator.message("Couldn't play it: ${e.message}")
+                                    return@launch
+                                }
+                            if (request != null) navigator.play(request)
+                            else navigator.message("There's no copy of this video to play")
+                        }
+                    },
                 )
             }
             if (item.audio != null) {

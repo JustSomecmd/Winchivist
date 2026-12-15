@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -97,6 +98,7 @@ import dev.jdtech.tubedroid.desktop.screens.StatsScreen
 import dev.jdtech.tubedroid.desktop.screens.TaServerSettingsScreen
 import dev.jdtech.tubedroid.desktop.screens.VideoScreen
 import dev.jdtech.tubedroid.desktop.screens.VideosScreen
+import dev.jdtech.tubedroid.desktop.screens.WhichSettingsToKeep
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.LocalOwnWindowBar
 import dev.jdtech.tubedroid.desktop.ui.OnComingBack
@@ -413,6 +415,23 @@ fun TabsContent(tabs: Tabs) {
                                 modifier =
                                     Modifier.align(Alignment.BottomEnd).padding(Spacings.default),
                             )
+                            // The coordinator's settings met for the first time: whose to keep
+                            val shared = LocalApp.current.sharedSettings
+                            if (shared.asking) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shadowElevation = 6.dp,
+                                    modifier =
+                                        Modifier.align(Alignment.TopEnd)
+                                            .padding(Spacings.default)
+                                            .widthIn(max = 420.dp),
+                                ) {
+                                    Box(modifier = Modifier.padding(Spacings.medium)) {
+                                        WhichSettingsToKeep(shared)
+                                    }
+                                }
+                            }
                             if (request == null) {
                                 ComputeAskCard(
                                     modifier =

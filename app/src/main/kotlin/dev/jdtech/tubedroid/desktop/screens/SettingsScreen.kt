@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.coordinator.CoordinatorPing
+import dev.jdtech.jellyfin.coordinator.CoordinatorServers
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
@@ -61,6 +63,7 @@ import dev.jdtech.tubedroid.desktop.StartWithWindows
 import dev.jdtech.tubedroid.desktop.UpdateCheckFailed
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
 import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
+import dev.jdtech.tubedroid.desktop.coordinator.SharedSettingsSync
 import dev.jdtech.tubedroid.desktop.jellyfin.Languages
 import dev.jdtech.tubedroid.desktop.jrwi.jrwiErrorText
 import dev.jdtech.tubedroid.desktop.player.StreamQuality
@@ -70,6 +73,7 @@ import dev.jdtech.tubedroid.desktop.ui.HeaderTabs
 import dev.jdtech.tubedroid.desktop.ui.PageBar
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.WinchivistLogo
+import dev.jdtech.tubedroid.desktop.ui.accentFromHex
 import dev.jdtech.tubedroid.desktop.ui.accentSeeds
 import dev.jdtech.tubedroid.desktop.ui.clearImageCache
 import dev.jdtech.tubedroid.desktop.ui.errorText
@@ -309,6 +313,9 @@ private fun ServerForm(settings: AppSettings, onSaved: () -> Unit) {
                 KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
             modifier = Modifier.fillMaxWidth(),
         )
+        if (!settings.isConfigured) {
+            AddressFromCoordinator(url, { it.tubearchivist?.url }) { url = it }
+        }
         OutlinedTextField(
             value = token,
             onValueChange = { token = it },
@@ -411,6 +418,9 @@ private fun JrwiForm(settings: AppSettings) {
             KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
     )
+    if (!settings.isJrwiConfigured) {
+        AddressFromCoordinator(url, { it.archiver?.url }) { url = it }
+    }
     OutlinedTextField(
         value = token,
         onValueChange = { token = it },
@@ -597,6 +607,80 @@ private fun CoordinatorForm(settings: AppSettings) {
                 )
             }
         }
+    }
+    if (settings.isCoordinatorConfigured) SharedSettingsControls()
+}
+
+/**
+ * The settings shared with the phone through the coordinator (contract v0.8): the question of whose
+ * to keep, the first time, and a switch per group to keep it for this PC alone.
+ */
+@Composable
+private fun SharedSettingsControls() {
+    val sync = LocalApp.current.sharedSettings
+    Spacer(Modifier.height(Spacings.small))
+    Text("Settings shared with the phone", style = MaterialTheme.typography.titleSmall)
+    Text(
+        text =
+            "When the coordinator keeps settings, these follow the phone and the phone follows " +
+                "them: the change made last wins. Turn a group off to keep it for this PC alone.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (sync.asking) WhichSettingsToKeep(sync)
+    SharedSettingsSync.Group.entries.forEach { group ->
+        SwitchRow(
+            title = "Share: ${group.label}",
+            subtitle = group.description,
+            checked = group !in sync.local,
+            onChange = { sync.keepLocal(group, keep = !it) },
+        )
+    }
+}
+
+/** Asked the first time this PC meets a coordinator that already holds settings. */
+@Composable
+fun WhichSettingsToKeep(sync: SharedSettingsSync) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacings.small)) {
+        Text("Which settings to keep?", style = MaterialTheme.typography.titleSmall)
+        Text(
+            text =
+                "The coordinator already holds settings from another device. Nothing is shared " +
+                    "until you choose whose to keep; the other device follows from then on.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacings.small)) {
+            Button(onClick = sync::keepThisPc) { Text("This PC's") }
+            OutlinedButton(onClick = sync::keepCoordinator) { Text("The coordinator's") }
+        }
+    }
+}
+
+/**
+ * The server's address as the media coordinator has it (contract v0.8), offered for a server not
+ * set up here, with a button that fills it in. Only the address: the token is entered as before.
+ */
+@Composable
+private fun AddressFromCoordinator(
+    current: String,
+    pick: (CoordinatorServers) -> String?,
+    onUse: (String) -> Unit,
+) {
+    val coordinator = LocalApp.current.coordinator
+    val servers by produceState<CoordinatorServers?>(null) { value = coordinator.servers() }
+    val address =
+        servers?.let(pick)?.trim()?.takeIf {
+            it.isNotEmpty() && it.trimEnd('/') != current.trim().trimEnd('/')
+        } ?: return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "The coordinator has $address",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        TextButton(onClick = { onUse(address) }) { Text("Use") }
     }
 }
 
@@ -1181,7 +1265,9 @@ private fun AccentPicker(settings: AppSettings) {
         horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
         verticalArrangement = Arrangement.spacedBy(Spacings.small),
     ) {
-        accentSeeds.forEach { (name, color) ->
+        // A colour of one's own, as the phone can pick, shows as one more while it's the one
+        val own = accentFromHex(settings.accent)?.let { settings.accent to it }
+        (accentSeeds.toList() + listOfNotNull(own)).forEach { (name, color) ->
             val selected = settings.accent == name
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1218,8 +1304,11 @@ private fun AccentPicker(settings: AppSettings) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text =
-                        if (name == "tubearchivist") "TubeArchivist"
-                        else name.replaceFirstChar { it.uppercase() },
+                        when {
+                            name == "tubearchivist" -> "TubeArchivist"
+                            name.startsWith("#") -> "Own colour"
+                            else -> name.replaceFirstChar { it.uppercase() }
+                        },
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
@@ -1312,6 +1401,7 @@ private fun JellyfinForm() {
             KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
     )
+    AddressFromCoordinator(url, { it.jellyfin?.url }) { url = it }
     OutlinedTextField(
         value = username,
         onValueChange = { username = it },

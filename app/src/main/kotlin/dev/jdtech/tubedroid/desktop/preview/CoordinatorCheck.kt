@@ -5,17 +5,37 @@ import com.sun.net.httpserver.HttpServer
 import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
 import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.coordinator.CoordinatorWriteTarget
+import dev.jdtech.jellyfin.coordinator.SharedSettings
+import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorTokenRefused
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.NotACoordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
+import dev.jdtech.tubedroid.desktop.coordinator.SharedSettingsSync
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.time.Instant
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.prefs.Preferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Tries the coordinator's client for real against made-up servers on this computer, as the contract
@@ -363,4 +383,130 @@ internal suspend fun checkProgress() {
         "Progress check passed: saves with the player, writes reported in log and not at on, " +
             "another tab's newer save, and a save held while the coordinator was away"
     )
+}
+
+/**
+ * The settings shared with the phone (contract v0.8), against a made-up coordinator that keeps them
+ * as the real one does, the newer change of each key winning: the first meeting asked, the
+ * coordinator's chosen, a change here sent, one made elsewhere taken, and a group kept here alone.
+ */
+internal suspend fun checkSharedSettings() {
+    val held = Collections.synchronizedMap(linkedMapOf<String, JsonElement>())
+    val times = Collections.synchronizedMap(linkedMapOf<String, String>())
+    held[SharedSettings.ACCENT_COLOR] = JsonPrimitive("#AA5CC3")
+    held[SharedSettings.AUTOPLAY] = JsonPrimitive(false)
+    times[SharedSettings.ACCENT_COLOR] = "2026-12-15T10:00:00Z"
+    times[SharedSettings.AUTOPLAY] = "2026-12-15T10:00:00Z"
+    val json = Json
+    fun settingsJson(applied: List<String> = emptyList(), kept: List<String> = emptyList()) =
+        buildJsonObject {
+            put("settings", JsonObject(synchronized(held) { held.toMap() }))
+            put(
+                "updated",
+                JsonObject(synchronized(times) { times.mapValues { JsonPrimitive(it.value) } }),
+            )
+            put("applied", JsonArray(applied.map(::JsonPrimitive)))
+            put("kept", JsonArray(kept.map(::JsonPrimitive)))
+        }
+        .toString()
+    val coordinator = server { exchange ->
+        val path = exchange.requestURI.path
+        val body = exchange.getAttribute("body") as String
+        when {
+            path == "/api/ping" ->
+                answer(
+                    exchange,
+                    200,
+                    """{"name": "media-coordinator", "version": "0.10.0", "contract": "0.8",
+                        "features": ["settings"]}""",
+                )
+            path == "/api/settings" && exchange.requestMethod == "PATCH" -> {
+                val sent = json.parseToJsonElement(body).jsonObject
+                val values = sent["settings"]!!.jsonObject
+                val at = sent["updated"]?.jsonObject.orEmpty()
+                val applied = mutableListOf<String>()
+                val kept = mutableListOf<String>()
+                for ((key, value) in values) {
+                    val time = at[key]?.jsonPrimitive?.content ?: "2026-12-15T12:00:00Z"
+                    val before = times[key]
+                    if (before == null || Instant.parse(time) >= Instant.parse(before)) {
+                        if (value is JsonNull) held.remove(key) else held[key] = value
+                        times[key] = time
+                        applied += key
+                    } else kept += key
+                }
+                answer(exchange, 200, settingsJson(applied, kept))
+            }
+            path == "/api/settings" -> answer(exchange, 200, settingsJson())
+            else -> answer(exchange, 404, "{}")
+        }
+    }
+    val node = Preferences.userRoot().node("tubedroid-shared-settings-check")
+    node.clear()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    try {
+        val settings =
+            AppSettings(node).apply {
+                coordinatorUrl = "http://127.0.0.1:${coordinator.address.port}"
+                coordinatorToken = APP_TOKEN
+            }
+        val sync = SharedSettingsSync(settings, Coordinator(settings.coordinator), scope)
+        sync.start(emptyFlow())
+
+        sync.sync()
+        expect(sync.asking && settings.accent == "tubearchivist" && settings.autoplay) {
+            "a coordinator holding settings is asked about first, and nothing is taken"
+        }
+
+        sync.keepCoordinator()
+        waitFor { settings.accent == "jellyfin_purple" }
+        expect(settings.accent == "jellyfin_purple" && !settings.autoplay) {
+            "the coordinator's settings are taken: a preset's colour as that preset, " +
+                "and it was ${settings.accent}"
+        }
+        expect(held[SharedSettings.SEEK_BACK_MS] == JsonPrimitive(10_000L)) {
+            "a key the coordinator never had is sent from here, and it holds " +
+                "${held[SharedSettings.SEEK_BACK_MS]}"
+        }
+
+        settings.seekBackSeconds = 5
+        waitFor { held[SharedSettings.SEEK_BACK_MS] == JsonPrimitive(5_000L) }
+        expect(held[SharedSettings.SEEK_BACK_MS] == JsonPrimitive(5_000L)) {
+            "a change here goes to the coordinator by itself"
+        }
+
+        held[SharedSettings.AUTOPLAY] = JsonPrimitive(true)
+        times[SharedSettings.AUTOPLAY] = Instant.now().plusSeconds(60).toString()
+        sync.sync()
+        expect(settings.autoplay) { "a change made on another device is taken here" }
+
+        sync.keepLocal(SharedSettingsSync.Group.ACCENT, keep = true)
+        held[SharedSettings.ACCENT_COLOR] = JsonPrimitive("#123456")
+        times[SharedSettings.ACCENT_COLOR] = Instant.now().plusSeconds(60).toString()
+        sync.sync()
+        expect(settings.accent == "jellyfin_purple") {
+            "a group kept for this PC alone doesn't follow the coordinator"
+        }
+        expect(
+            SharedSettingsSync.accentIn("#123456") == "#123456" &&
+                SharedSettingsSync.accentOut("tubearchivist") == "default"
+        ) {
+            "an own colour is kept as it is, and TubeArchivist's as the phone's default"
+        }
+        println(
+            "Shared settings check passed: asked first, the coordinator's taken, changes " +
+                "sent and taken, a group kept here"
+        )
+    } finally {
+        scope.cancel()
+        coordinator.stop(0)
+        node.removeNode()
+    }
+}
+
+private suspend fun waitFor(done: () -> Boolean) {
+    repeat(100) {
+        if (done()) return
+        delay(100)
+    }
 }

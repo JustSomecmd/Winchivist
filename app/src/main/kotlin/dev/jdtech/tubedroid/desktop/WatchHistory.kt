@@ -3,13 +3,17 @@ package dev.jdtech.tubedroid.desktop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.jdtech.jellyfin.coordinator.CoordinatorEvent
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylistSession
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylistSessionStore
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylistSessionSync
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,6 +38,11 @@ private data class HistoryData(
 class WatchHistory(
     private val settings: AppSettings,
     private val store: () -> TaPlaylistSessionStore? = { null },
+    /**
+     * The media coordinator, which keeps the playlists being watched for every device (contract
+     * v0.8) while it lists `playlist_sessions`, in place of Jellyfin's copy.
+     */
+    private val coordinator: Coordinator? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -87,6 +96,7 @@ class WatchHistory(
      * nothing when not signed in to Jellyfin or when it can't be reached.
      */
     suspend fun sync() {
+        if (syncWithCoordinator()) return
         val store = store() ?: return
         syncLock.withLock {
             try {
@@ -103,6 +113,52 @@ class WatchHistory(
                 throw e
             } catch (e: Exception) {
                 System.err.println("Couldn't bring the playlists in step with Jellyfin: $e")
+            }
+        }
+    }
+
+    /**
+     * Brings this computer's playlists and the coordinator's together, keeping the newest note of
+     * each, and sends it those of this computer's that it doesn't have as they are, one each. False
+     * when the coordinator doesn't keep them or can't be reached, for Jellyfin's copy to be used.
+     */
+    private suspend fun syncWithCoordinator(): Boolean {
+        val coordinator = coordinator ?: return false
+        if (!coordinator.has(CoordinatorFeature.PLAYLIST_SESSIONS)) return false
+        return syncLock.withLock {
+            try {
+                val theirs = coordinator.api.getPlaylistSessions()
+                val local = synchronized(this) { data.playlists }
+                val merged = TaPlaylistSessionSync.merge(local, theirs)
+                val held = theirs.associateBy { it.playlistId }
+                merged
+                    .filter { held[it.playlistId] != it }
+                    .forEach { coordinator.api.savePlaylistSession(it) }
+                synchronized(this) {
+                    save(data.copy(playlists = TaPlaylistSessionSync.merge(data.playlists, merged)))
+                }
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                System.err.println("Couldn't bring the playlists in step with the coordinator: $e")
+                false
+            }
+        }
+    }
+
+    /** Takes in the coordinator's `playlist_session_changed` from other devices as they come. */
+    fun follow(events: Flow<CoordinatorEvent>) {
+        scope.launch {
+            events.collect { event ->
+                val session = event.playlistSessionChange?.session ?: return@collect
+                synchronized(this@WatchHistory) {
+                    save(
+                        data.copy(
+                            playlists = TaPlaylistSessionSync.merge(data.playlists, listOf(session))
+                        )
+                    )
+                }
             }
         }
     }

@@ -5,6 +5,7 @@ import dev.jdtech.jellyfin.coordinator.CoordinatorApiException
 import dev.jdtech.jellyfin.coordinator.CoordinatorConfig
 import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.coordinator.CoordinatorPing
+import dev.jdtech.jellyfin.coordinator.CoordinatorServers
 import dev.jdtech.jellyfin.coordinator.CoordinatorWatchLater
 import dev.jdtech.jellyfin.tubearchivist.TA_WATCH_LATER
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
@@ -76,6 +77,11 @@ class Coordinator(config: CoordinatorConfig) {
                 it.channel
             }
         } else null
+    }
+
+    /** Where the coordinator says each server is (contract v0.8), never with a token. */
+    suspend fun servers(): CoordinatorServers? = quietly {
+        if (has(CoordinatorFeature.SERVER_ADDRESSES)) api.getServers() else null
     }
 
     // What the coordinator answers is extra: without it Winchivist looks for itself
