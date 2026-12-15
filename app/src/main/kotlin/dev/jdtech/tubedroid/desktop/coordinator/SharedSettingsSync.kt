@@ -261,7 +261,7 @@ class SharedSettingsSync(
         }
     }
 
-    private suspend fun syncLocked(takeAll: Boolean) {
+    private suspend fun syncLocked(takeAll: Boolean, again: Boolean = false) {
         val address = settings.coordinatorUrl ?: return
         // Another coordinator: met for the first time
         if (state.coordinator != address) update { State(coordinator = address) }
@@ -296,24 +296,45 @@ class SharedSettingsSync(
                     times[s.key] = Instant.now().toString()
                 }
                 agreed != null && text(theirs) != agreed -> take(s, theirs)
+                agreed != null && text(mine) != agreed -> {
+                    send[s.key] = mine
+                    times[s.key] = Instant.now().toString()
+                }
                 agreed == null -> take(s, theirs)
             }
         }
         if (send.isEmpty()) return
         val answer = coordinator.api.changeSettings(send, updated = times)
-        settle(send, answer)
+        settle(send, times, answer)
+        // Changed here while that was on its way: it goes too
+        if (
+            !again &&
+                state.changed.keys.any { key -> shared.any { it.key == key && it.group !in local } }
+        ) {
+            syncLocked(takeAll = false, again = true)
+        }
     }
 
     // What the coordinator did with what was sent: taken, or kept its newer value
-    private fun settle(sent: Map<String, JsonElement>, answer: CoordinatorSettings) {
+    private fun settle(
+        sent: Map<String, JsonElement>,
+        times: Map<String, String>,
+        answer: CoordinatorSettings,
+    ) {
         val applied = answer.applied.toSet()
         for ((key, value) in sent) {
             val s = shared.firstOrNull { it.key == key } ?: continue
+            // A change made here while this was sent stays to be sent itself
+            val since = { state: State -> state.changed[key]?.takeIf { it != times[key] } }
             if (key in applied) {
                 update {
-                    it.copy(agreed = it.agreed + (key to text(value)), changed = it.changed - key)
+                    it.copy(
+                        agreed = it.agreed + (key to text(value)),
+                        changed =
+                            since(it)?.let { at -> it.changed + (key to at) } ?: (it.changed - key),
+                    )
                 }
-            } else if (key in answer.kept) {
+            } else if (key in answer.kept && since(state) == null) {
                 update { it.copy(changed = it.changed - key) }
                 take(s, answer.settings[key] ?: JsonNull)
             }
