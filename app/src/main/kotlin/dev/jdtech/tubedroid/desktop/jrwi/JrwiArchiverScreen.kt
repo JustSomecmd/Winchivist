@@ -249,7 +249,7 @@ class JrwiArchiverModel(private val repository: JrwiRepository, private val scop
         const val BUSY_REFRESH_MS = 5_000L
         const val IDLE_REFRESH_MS = 60_000L
         // While the archiver's stream is held, for what a missed push left out
-        const val LIVE_REFRESH_MS = 10 * 60_000L
+        const val LIVE_REFRESH_MS = 60_000L
         const val EVENT_SETTLE_MS = 2_000L
         const val PODCAST_READ_MS = 3_000L
         const val EVENT_DAYS = 7L

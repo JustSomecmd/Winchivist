@@ -51,15 +51,18 @@ import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiComment
 import dev.jdtech.jellyfin.jrwi.JrwiContinue
+import dev.jdtech.jellyfin.jrwi.JrwiEventType
 import dev.jdtech.jellyfin.jrwi.JrwiFeature
 import dev.jdtech.jellyfin.jrwi.JrwiFeedEntry
 import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiStatus
 import dev.jdtech.jellyfin.jrwi.JrwiUpNext
+import dev.jdtech.jellyfin.jrwi.JrwiUpdate
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.Section
+import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.screens.RefreshButton
@@ -80,7 +83,9 @@ import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * What JRWI's Home shows: the episodes started and not finished, and the archive's feed, a page at
@@ -145,6 +150,48 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
                 // The feed's own error says the archiver can't be reached
             }
         }
+    }
+
+    /**
+     * Keeps Home current while it shows: when the archiver tells of an item archived or a video
+     * handed over (its stream held), and otherwise every minute, the newest of the feed is read
+     * again and what's new put at the top, with Continue watching and Up next.
+     */
+    suspend fun followNew(live: LiveUpdates) {
+        while (true) {
+            if (live.archiverLive.value) {
+                withTimeoutOrNull(TOLD_WAIT_MS) {
+                    live.archiverUpdates.first {
+                        it is JrwiUpdate.Event &&
+                            (it.event.type == JrwiEventType.NEW_ITEM ||
+                                it.event.type == JrwiEventType.VIDEO_HANDED_OVER)
+                    }
+                }
+                // A check archives several in a row, so they're taken together
+                delay(SETTLE_MS)
+            } else {
+                delay(LOOK_AGAIN_MS)
+            }
+            refreshQuietly()
+        }
+    }
+
+    // The feed's first page again, its new posts put in front of what's shown
+    private suspend fun refreshQuietly() {
+        if (loading || page == 0) return
+        try {
+            val first = api.getFeed(page = 1, pageSize = FEED_PAGE)
+            val shown = feed.map { it.post.id }.toSet()
+            val fresh = first.items.filter { it.post.id !in shown }
+            if (!loading && fresh.isNotEmpty()) {
+                feed = (first.items + feed).distinctBy { it.post.id }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Shown as it was; the next look may reach the archiver
+        }
+        loadContinue()
     }
 
     /** Reads Continue watching again when Home shows again, a moment after a player closed. */
@@ -241,6 +288,9 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
 
     private companion object {
         const val CONTINUE_LIMIT = 12
+        private const val TOLD_WAIT_MS = 5 * 60_000L
+        private const val LOOK_AGAIN_MS = 60_000L
+        private const val SETTLE_MS = 2_000L
         const val UP_NEXT_LIMIT = 20
         const val FEED_PAGE = 20
         const val RETURN_DELAY_MS = 1_000L
@@ -257,6 +307,8 @@ fun JrwiHomeScreen() {
     val navigator = LocalNavigator.current
     val model = rememberPageModel("jrwi-home") { scope -> JrwiHomeModel(app.jrwi, scope) }
     LaunchedEffect(Unit) { model.onShown() }
+    // New posts into the feed as the archiver saves them
+    LaunchedEffect(Unit) { model.followNew(app.live) }
     JrwiTheme {
         JrwiPage {
             Column(modifier = Modifier.fillMaxSize()) {

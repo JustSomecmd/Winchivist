@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.coordinator.CoordinatorEventType
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.coordinator.CoordinatorWatchLater
 import dev.jdtech.jellyfin.tubearchivist.TA_WATCH_LATER
 import dev.jdtech.jellyfin.tubearchivist.TaApi
@@ -43,6 +44,7 @@ import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.Section
 import dev.jdtech.tubedroid.desktop.WatchHistory
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
@@ -73,6 +75,7 @@ import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -105,6 +108,36 @@ class HomeModel(
         }
 
     val listState = LazyListState()
+
+    /**
+     * Keeps Latest videos current while Home shows: when the coordinator tells of a video
+     * downloaded (its stream held, with `video_events`), and otherwise every minute, the newest are
+     * read again and put in place when something changed.
+     */
+    suspend fun followNew(live: LiveUpdates, coordinator: Coordinator?) {
+        while (true) {
+            if (
+                coordinator != null &&
+                    live.coordinatorLive.value &&
+                    coordinator.has(CoordinatorFeature.VIDEO_EVENTS)
+            ) {
+                withTimeoutOrNull(TOLD_WAIT_MS) {
+                    live.coordinatorEvents.first {
+                        it.type == CoordinatorEventType.VIDEO_DOWNLOADED
+                    }
+                }
+            } else {
+                delay(LOOK_AGAIN_MS)
+            }
+            try {
+                latest.refreshQuietly()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Shown as it was; the next look may reach TubeArchivist
+            }
+        }
+    }
 
     /** The playlist behind the Watch Later button, once it's been found. */
     var watchLater by mutableStateOf<TaPlaylist?>(null)
@@ -364,6 +397,12 @@ class HomeModel(
         private const val MAX_PLAYLISTS = 5
         private const val RETURN_DELAY_MS = 1_000L
 
+        /** How long Home waits for the coordinator's word before looking for itself. */
+        private const val TOLD_WAIT_MS = 5 * 60_000L
+
+        /** How often Latest videos is looked at again without the coordinator's word. */
+        private const val LOOK_AGAIN_MS = 60_000L
+
         // Longer than this and the row shows without Jellyfin's dates
         private const val JELLYFIN_TIMEOUT_MS = 5_000L
     }
@@ -404,6 +443,8 @@ fun HomeScreen() {
             HomeModel(app.api, app.history, app.jellyfin, scope, app.progress, app.coordinator)
         }
     LaunchedEffect(Unit) { model.onShown() }
+    // New downloads into Latest videos as they come
+    LaunchedEffect(Unit) { model.followNew(app.live, app.coordinator) }
     // Watch Later's count as it changes, from any device (contract v0.7)
     LaunchedEffect(Unit) {
         app.live.coordinatorEvents.collect { event ->

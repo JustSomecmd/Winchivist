@@ -95,11 +95,23 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
      * Keeps the progress of TubeArchivist's tasks current while the queue is shown. A task's
      * progress is asked for every second and a half while one runs. With nothing running, and the
      * media coordinator's stream held with its `video_*` events, the queue waits for the
-     * coordinator to tell of a video found, downloaded or failed (or half a minute) instead of
-     * asking every 5 seconds.
+     * coordinator to tell of a video found, downloaded or failed instead of asking every 5 seconds.
+     * Whatever runs, the queue shown is read again every 10 seconds and put in place when it
+     * changed, so videos added, taken out or ignored in TubeArchivist itself show here too.
      */
     suspend fun followNotifications(live: LiveUpdates? = null, coordinator: Coordinator? = null) {
+        var queueRead = System.currentTimeMillis()
         while (true) {
+            if (System.currentTimeMillis() - queueRead >= QUEUE_CHECK_MS) {
+                queueRead = System.currentTimeMillis()
+                try {
+                    lists.getValue(filter).refreshQuietly()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Shown as it was; the next look may reach TubeArchivist
+                }
+            }
             val before = notifications
             val now =
                 try {
@@ -125,7 +137,7 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
                     coordinator.has(CoordinatorFeature.VIDEO_EVENTS)
             ) {
                 val told =
-                    withTimeoutOrNull(TOLD_WAIT_MS) {
+                    withTimeoutOrNull(QUEUE_CHECK_MS) {
                         live.coordinatorEvents.first {
                             // video_removed (v0.7) isn't a download
                             (it.type.startsWith("video_") &&
@@ -199,7 +211,9 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
         const val BUSY_MS = 1500L
         const val IDLE_MS = 5000L
         // Asked all the same now and then, for a task started from TubeArchivist's own page
-        const val TOLD_WAIT_MS = 30_000L
+
+        /** How often the queue shown is read again for changes made elsewhere. */
+        const val QUEUE_CHECK_MS = 10_000L
     }
 }
 

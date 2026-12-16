@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -53,6 +54,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinFavoritesScreen
@@ -70,6 +72,7 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiComputeScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiHomeScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiItemScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiPurple
+import dev.jdtech.tubedroid.desktop.jrwi.JrwiSheetTheme
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiShowScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiShowsScreen
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiStatsScreen
@@ -585,16 +588,27 @@ private fun Sidebar(shell: Shell, available: List<Section>) {
         }
         Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (available.any { it.group == RailGroup.TUBEARCHIVIST }) {
-                // TubeArchivist's own colour, as its server's pages have it
+                // TubeArchivist's own colours, as its server's pages have them, on a block of them
                 ServerSideTheme(onServer = true) {
                     val colour = MaterialTheme.colorScheme.primary
-                    SidebarHeader("TubeArchivist", MaterialTheme.colorScheme.onSurfaceVariant)
-                    SidebarItems(shell, available, RailGroup.TUBEARCHIVIST, colour)
+                    SidebarGroup(MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        SidebarHeader(
+                            "TubeArchivist",
+                            MaterialTheme.colorScheme.onSurfaceVariant,
+                            start = 14.dp,
+                        )
+                        SidebarItems(shell, available, RailGroup.TUBEARCHIVIST, colour)
+                    }
                 }
             }
             if (available.any { it.group == RailGroup.JRWI }) {
-                SidebarHeader("JRWI", JrwiPurple.Accent)
-                SidebarItems(shell, available, RailGroup.JRWI, JrwiPurple.Accent)
+                // The archive's purple, as its pages have it
+                JrwiSheetTheme {
+                    SidebarGroup(JrwiPurple.Sheet) {
+                        SidebarHeader("JRWI", JrwiPurple.Accent, start = 14.dp)
+                        SidebarItems(shell, available, RailGroup.JRWI, JrwiPurple.Accent)
+                    }
+                }
             }
             if (available.any { it.group == RailGroup.JELLYFIN }) {
                 SidebarHeader("Jellyfin", MaterialTheme.colorScheme.onSurfaceVariant)
@@ -643,6 +657,20 @@ private fun Sidebar(shell: Shell, available: List<Section>) {
             MaterialTheme.colorScheme.primary,
         )
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** A server's pages in the sidebar, on a block of the server's own colour. */
+@Composable
+private fun SidebarGroup(color: Color, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier =
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(color)
+                .padding(bottom = 6.dp)
+    ) {
+        content()
     }
 }
 
@@ -730,13 +758,13 @@ private fun SidebarItem(
 }
 
 @Composable
-private fun SidebarHeader(text: String, colour: Color) {
+private fun SidebarHeader(text: String, colour: Color, start: Dp = 20.dp) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         color = colour,
-        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
+        modifier = Modifier.padding(start = start, top = 14.dp, bottom = 4.dp),
     )
 }
 
