@@ -730,14 +730,20 @@ class Downloads(
                         throw IOException("The server answered with ${response.code}")
                     }
                     val goingOn = response.code == PART_OF_IT && have > 0
+                    // A strong ETag, or else the date, is what the next try is checked by
+                    val now =
+                        response.header("ETag")?.takeIf { !it.startsWith("W/") }
+                            ?: response.header("Last-Modified")
+                    if (goingOn && validator != null && now != null && now != validator) {
+                        // The rest of another file than the one begun: added to what's here, it
+                        // would stop dead where the two meet. It starts over instead
+                        partial.delete()
+                        throw IOException("The file on the server changed")
+                    }
                     if (!goingOn) have = 0
                     val body = response.body
                     val total = body.contentLength().takeIf { it >= 0 }?.let { it + have }
                     if (keepPart) {
-                        // A strong ETag, or else the date, is what the next try is checked by
-                        val now =
-                            response.header("ETag")?.takeIf { !it.startsWith("W/") }
-                                ?: response.header("Last-Modified")
                         withContext(Dispatchers.Main) {
                             record[id]?.let {
                                 record[id] = it.copy(size = total ?: it.size, validator = now)

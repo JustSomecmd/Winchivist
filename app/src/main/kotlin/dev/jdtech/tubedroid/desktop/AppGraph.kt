@@ -66,6 +66,12 @@ class AppGraph(val settings: AppSettings) {
         // A download brings its page along, and takes it with it when it goes
         downloads.whenAsked = pages::keepLater
         downloads.whenGone = pages::sweepLater
+        // The next JRWI episode in the version that's on this PC, else as Settings says
+        jrwi.playsAsAudio = { item ->
+            val audio = jrwiDownloads.isKept(item, audio = true)
+            val video = jrwiDownloads.isKept(item, audio = false)
+            if (audio != video) audio else settings.jrwiNextAs == AppSettings.NEXT_AS_AUDIO
+        }
     }
 }
 

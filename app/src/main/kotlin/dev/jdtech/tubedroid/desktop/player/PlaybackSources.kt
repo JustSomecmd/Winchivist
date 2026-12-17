@@ -135,12 +135,26 @@ internal data class PlaybackReport(
     val duration: Double? = null,
 )
 
-/** What plays next: its title, and its picture where there is one. */
-internal data class UpNext(val title: String, val picture: String?)
+/**
+ * What plays next: its title, and its picture where there is one. With [elsewhere], it plays in the
+ * other player: a JRWI episode that follows as audio after a video, or the other way round.
+ */
+internal data class UpNext(val title: String, val picture: String?, val elsewhere: Boolean = false)
+
+/** Which of "Where to next?"'s answers was picked. */
+internal enum class Pick {
+    /** The Just Rolled With It, or after a Rolled, the next Rolled. */
+    ROLLED,
+    /** The next episode, in the version it plays in by default. */
+    NEXT,
+    /** The next episode in its other version: the audio for the video, or the other way round. */
+    NEXT_OTHER,
+}
 
 /**
- * Where to go after a JRWI episode that a Just Rolled With It is about: the Rolled, [rolledWatched]
- * when it was watched to its end already, and the next episode, null after the show's last.
+ * Where to go after a JRWI episode: the Just Rolled With It meant for now, if any, [rolledWatched]
+ * when it was watched to its end already, and the next episode, null after the show's last, with
+ * [UpNext.elsewhere] when its version plays in the other player.
  *
  * With [afterRolled], what ended was a Rolled: [rolled] is then the next Rolled in its tab, null
  * when there's none that plays here, and [next] the episode after the last one it's about.
@@ -150,6 +164,8 @@ internal data class AfterChoice(
     val rolledWatched: Boolean,
     val next: UpNext?,
     val afterRolled: Boolean = false,
+    /** Whether [next] can also play in its other version, offered as a button of its own. */
+    val otherVersion: Boolean = false,
 )
 
 /** Where the player's videos come from, and where it reports back to: TubeArchivist or Jellyfin. */
@@ -175,18 +191,25 @@ internal interface PlaybackSource {
     suspend fun next(current: PlayItem): PlayItem?
 
     /**
-     * When [current] is a JRWI episode whose Just Rolled With It is meant to be watched once it
-     * ends: the Rolled and the next episode, to ask which plays. Null for anything else.
+     * When [current] is a JRWI episode to be asked about at its end: the Rolled meant for now and
+     * the next episode, to ask which plays. Null for anything else.
      */
     suspend fun afterChoice(current: PlayItem): AfterChoice? = null
 
     /**
-     * What was chosen after [current]: its Rolled (or after a Rolled, the next Rolled), or with
-     * [rolled] false, the next episode. After a Rolled chosen at an episode's end, [next] goes on
-     * to the episode after [current], not the Rolled's own next.
+     * What was [picked] after [current], when it plays in this player: its Rolled (or after a
+     * Rolled, the next Rolled), or the next episode in one of its versions. After a Rolled chosen
+     * at an episode's end, [next] goes on to the episode after [current], not the Rolled's own
+     * next. Null when it plays in the other player, which [handOff] then says.
      */
-    suspend fun choose(current: PlayItem, rolled: Boolean): PlayItem? =
-        if (rolled) null else next(current)
+    suspend fun choose(current: PlayItem, picked: Pick): PlayItem? =
+        if (picked == Pick.NEXT) next(current) else null
+
+    /**
+     * What plays after [current] when it plays in the other player: as [picked] in "Where to
+     * next?", or with null, what Up next and the next button play. Null when it plays here.
+     */
+    suspend fun handOff(current: PlayItem, picked: Pick?): PlayerRequest? = null
 
     suspend fun started(item: PlayItem, report: PlaybackReport) {}
 

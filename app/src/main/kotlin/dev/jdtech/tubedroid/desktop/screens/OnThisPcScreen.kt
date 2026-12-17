@@ -546,6 +546,12 @@ private fun comingText(download: LocalDownload): String {
     return listOfNotNull(group, state, got).joinToString(" · ")
 }
 
+// The heading a download goes under by its name
+private fun nameOf(kept: Kept, archive: Boolean): String {
+    val name = if (archive) kept.episode?.show ?: kept.group else kept.group
+    return name.ifBlank { if (archive) "Other posts" else "Other videos" }
+}
+
 private fun counted(count: Int, what: String): String =
     if (count == 1) "1 $what" else "$count ${what}s"
 
@@ -556,11 +562,14 @@ private fun counted(count: Int, what: String): String =
  */
 private fun grouped(whole: List<Kept>, archive: Boolean): List<KeptGroup> =
     whole
-        .groupBy { kept ->
-            val name = if (archive) kept.episode?.show ?: kept.group else kept.group
-            name.ifBlank { if (archive) "Other posts" else "Other videos" }
-        }
-        .map { (name, items) ->
+        // The archive's by the show's ID, which stays as it is, where its name as kept with each
+        // download can differ: such as the ID itself, for one kept while the shows couldn't be read
+        .groupBy { kept -> (if (archive) kept.episode?.showId else null) ?: nameOf(kept, archive) }
+        .map { (_, items) ->
+            val showId = items.first().episode?.showId
+            val name =
+                items.map { nameOf(it, archive) }.firstOrNull { it != showId }
+                    ?: nameOf(items.first(), archive)
             val first = items.first()
             val route =
                 if (archive) first.episode?.showId?.let { Route.JrwiShowPage(it) }

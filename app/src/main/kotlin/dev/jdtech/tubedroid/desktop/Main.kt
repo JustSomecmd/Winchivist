@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +107,12 @@ fun main(args: Array<String>) {
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)
         val tabs = remember { Tabs(graph.audio) }
+        // The audio player's next episode as video, in the tab that shows, while there's a window
+        SideEffect {
+            graph.audio.openVideo = { request ->
+                switch.open.also { open -> if (open) tabs.current.play(request) }
+            }
+        }
         val trayState = rememberTrayState()
         val quit = {
             // The program hearing an episode is stopped, and where the sound got to is saved

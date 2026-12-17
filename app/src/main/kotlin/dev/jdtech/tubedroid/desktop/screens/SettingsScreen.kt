@@ -764,6 +764,19 @@ private fun PlaybackSettings(settings: AppSettings) {
         selected = settings.afterRolledEnd,
         onSelect = { settings.afterRolledEnd = it },
     )
+    ChoiceRow(
+        title = "Next JRWI episode plays as",
+        subtitle =
+            "When the next episode has both a video and audio. A version that's downloaded on " +
+                "this PC plays first; audio plays in the audio player",
+        options =
+            listOf(
+                AppSettings.NEXT_AS_VIDEO to "Video",
+                AppSettings.NEXT_AS_AUDIO to "Audio",
+            ),
+        selected = settings.jrwiNextAs,
+        onSelect = { settings.jrwiNextAs = it },
+    )
     val steps = SEEK_STEPS.map { it.toString() to "$it s" }
     ChoiceRow(
         title = "Back button",

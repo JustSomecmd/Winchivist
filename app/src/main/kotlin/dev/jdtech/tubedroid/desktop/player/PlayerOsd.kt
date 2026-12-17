@@ -819,25 +819,40 @@ internal fun WhereToNextCard(session: PlayerSession, accent: Color, modifier: Mo
                     next = rolled,
                     marked = seconds != null && rolledFirst,
                     accent = accent,
-                    onClick = { session.choose(rolled = true) },
+                    onClick = { session.choose(Pick.ROLLED) },
                 )
             }
+            // Which version the next episode plays in, said when it's the other player's
+            val nextAsAudio = choice.next?.let { session.audio != it.elsewhere } == true
             choice.next?.let { next ->
                 ChoiceOption(
                     label =
                         listOfNotNull(
                                 "Next episode",
+                                (if (nextAsAudio) "Audio" else "Video").takeIf { next.elsewhere },
                                 seconds?.let { "in $it" }?.takeIf { !rolledFirst },
                             )
                             .joinToString(" · "),
                     next = next,
                     marked = seconds != null && !rolledFirst,
                     accent = accent,
-                    onClick = { session.choose(rolled = false) },
+                    onClick = { session.choose(Pick.NEXT) },
                 )
             }
-            TextButton(onClick = session::cancelChoice, modifier = Modifier.align(Alignment.End)) {
-                Text("Cancel", color = accent)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (choice.next != null && choice.otherVersion) {
+                    TextButton(onClick = { session.choose(Pick.NEXT_OTHER) }) {
+                        Text(
+                            if (nextAsAudio) "As video instead" else "As audio instead",
+                            color = accent,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = session::cancelChoice) { Text("Cancel", color = accent) }
             }
         }
     }
@@ -930,7 +945,7 @@ internal fun UpNextCard(session: PlayerSession, accent: Color, modifier: Modifie
             }
             Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
-                    text = "Up next in $seconds s",
+                    text = upNextWhen(session, seconds),
                     style = MaterialTheme.typography.labelLarge,
                     color = accent,
                 )
@@ -948,6 +963,17 @@ internal fun UpNextCard(session: PlayerSession, accent: Color, modifier: Modifie
             }
         }
     }
+}
+
+/**
+ * "Up next in 5 s", with ", in the audio player" or ", in the video player" when what's next plays
+ * in the other player.
+ */
+internal fun upNextWhen(session: PlayerSession, seconds: Int): String {
+    val where =
+        if (!session.upNextElsewhere) ""
+        else if (session.audio) ", in the video player" else ", in the audio player"
+    return "Up next in $seconds s$where"
 }
 
 /**

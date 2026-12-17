@@ -44,6 +44,12 @@ class AudioPlayer(private val app: AppGraph) {
     private var deviceGoneAt = 0L
     private var outputChangedAt = 0L
 
+    /**
+     * Opens the video player for [PlayerRequest], returning whether it could: false while the
+     * window is closed to the tray. Set by the window.
+     */
+    @Volatile var openVideo: ((PlayerRequest) -> Boolean)? = null
+
     /** Whether the full player shows, rather than only the bar. */
     var expanded by mutableStateOf(false)
 
@@ -81,6 +87,11 @@ class AudioPlayer(private val app: AppGraph) {
         this.request = request
         this.session = session
         session.onStopped = { if (this.session === session) close() }
+        // The next JRWI episode as video opens the video player while the window is open, and
+        // plays its sound here from the tray
+        session.onHandOff = { next ->
+            scope.launch { if (openVideo?.invoke(next) != true) play(next) }
+        }
         if (lib == null) {
             session.loading = false
             session.error = MpvLoader.loadError ?: "Couldn't load mpv"

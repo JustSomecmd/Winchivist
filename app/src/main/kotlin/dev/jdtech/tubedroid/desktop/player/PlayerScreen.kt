@@ -135,6 +135,16 @@ internal class PlayerSession(
     var upNextPicture by mutableStateOf<String?>(null)
         private set
 
+    /** Whether what plays next plays in the other player: a JRWI episode in its other version. */
+    var upNextElsewhere by mutableStateOf(false)
+        private set
+
+    /**
+     * Plays what follows in the other player: the audio player for the video player, and the other
+     * way round. Set by the player that holds this session.
+     */
+    var onHandOff: ((PlayerRequest) -> Unit)? = null
+
     /** Whether the playlist starts over after its last video, as on YouTube. */
     var loop by mutableStateOf(false)
         private set
@@ -224,15 +234,22 @@ internal class PlayerSession(
 
     private var choiceCountdown: Job? = null
 
-    /** Plays the Rolled, or with [rolled] false, the next episode, as chosen after an episode. */
-    fun choose(rolled: Boolean) {
+    /**
+     * Plays what was [picked] after an episode: the Rolled, or the next episode in one of its
+     * versions, here or in the other player.
+     */
+    fun choose(picked: Pick) {
         val current = item ?: return
         stopChoosing()
         // Its play session ends here, rather than being left for Jellyfin to end without a place
         stopSession(position)
         scope.launch {
             try {
-                val next = source.choose(current, rolled) ?: return@launch
+                source.handOff(current, picked)?.let {
+                    onHandOff?.invoke(it)
+                    return@launch
+                }
+                val next = source.choose(current, picked) ?: return@launch
                 item = next
                 started = null
                 startIfReady()
@@ -268,7 +285,9 @@ internal class PlayerSession(
                 choiceSeconds = left
                 delay(1000)
             }
-            if (choosing && item == current) choose(choiceDefaultRolled)
+            if (choosing && item == current) {
+                choose(if (choiceDefaultRolled) Pick.ROLLED else Pick.NEXT)
+            }
         }
     }
 
@@ -458,6 +477,7 @@ internal class PlayerSession(
         upNext?.let {
             this.upNext = it.title
             upNextPicture = it.picture
+            upNextElsewhere = it.elsewhere
         }
         afterChoice?.let {
             this.afterChoice = it
@@ -766,6 +786,7 @@ internal class PlayerSession(
         ended = false
         upNext = null
         upNextPicture = null
+        upNextElsewhere = false
         upNextCancelled = false
         afterChoice = null
         stopChoosing()
@@ -815,6 +836,7 @@ internal class PlayerSession(
                 }
             upNext = next?.title
             upNextPicture = next?.picture
+            upNextElsewhere = next?.elsewhere == true
         }
         // Whether a Just Rolled With It is meant to be watched once it ends, asked now so the
         // answer is there then
@@ -1030,6 +1052,10 @@ internal class PlayerSession(
         stopSession(position)
         scope.launch {
             try {
+                source.handOff(current, null)?.let {
+                    onHandOff?.invoke(it)
+                    return@launch
+                }
                 val next = source.next(current) ?: return@launch
                 item = next
                 // A looping playlist of one video plays the same one again
@@ -1266,6 +1292,8 @@ internal fun PlayerScreen(
 
     LaunchedEffect(session) {
         session.onStopped = { close() }
+        // The next JRWI episode as audio goes to the audio player, which this player makes way for
+        session.onHandOff = { request -> navigator.listen(request) }
         session.load()
     }
     LaunchedEffect(session, session.player, session.item) { session.startIfReady() }

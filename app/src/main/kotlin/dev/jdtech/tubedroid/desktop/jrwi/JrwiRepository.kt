@@ -690,6 +690,28 @@ class JrwiRepository(
     }
 
     /**
+     * Which version [item] plays in when it follows another episode, for one that has both: the
+     * app's rule, which knows what's on this PC and what Settings says.
+     */
+    @Volatile var playsAsAudio: (JrwiItem) -> Boolean = { false }
+
+    /**
+     * How [item] plays when it follows another episode: true as audio, false as video, null when it
+     * can't (locked, or with neither). With one version, that one; with both, [playsAsAudio].
+     */
+    fun followsAsAudio(item: JrwiItem): Boolean? {
+        if (item.locked) return null
+        val audio = item.audio != null
+        val video = item.video != null
+        return when {
+            !audio && !video -> null
+            !video -> true
+            !audio -> false
+            else -> playsAsAudio(item)
+        }
+    }
+
+    /**
      * The episode the audio goes on to after [item]: the next in its show, or, while the archive
      * can't be reached, the next of those that are on this PC with their audio.
      */
@@ -713,15 +735,17 @@ class JrwiRepository(
 
     /**
      * What can follow [item] (v0.36, `rolled`): the Just Rolled With It meant to be watched now
-     * that it has ended, and the next episode, as the video or, with [audio], the audio plays. Null
-     * when no Rolled is about it, without the feature, and while the archive can't be reached.
+     * that it has ended, and the next episode, asked from the post of the version that played,
+     * [audio] or the video. Null when no Rolled is about it, without the feature, and while the
+     * archive can't be reached. Asked without `kind`, which skipped episodes without that version
+     * and could offer a post that isn't the next episode; the version is picked here afterwards.
      */
     suspend fun after(item: JrwiItem, audio: Boolean): JrwiAfter? {
         // Every list and post says which Rolled are about an episode, so most need no request
         if (item.rolled.isEmpty() || api.has(JrwiFeature.ROLLED) == false) return null
         val postId = (if (audio) item.audio?.postId else item.video?.postId) ?: item.id
         return try {
-            api.getAfter(postId, kind = if (audio) "audio" else "video")
+            api.getAfter(postId)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -730,16 +754,15 @@ class JrwiRepository(
     }
 
     /**
-     * The episode after the last one the Just Rolled With It [rolled] is about, as the video or,
-     * with [audio], the audio plays: where to go on to when a Rolled ends. Null when it covers
-     * none, after the show's last episode, without the feature, and while the archive can't be
-     * reached.
+     * The episode after the last one the Just Rolled With It [rolled] is about: where to go on to
+     * when a Rolled ends. Null when it covers none, after the show's last episode, without the
+     * feature, and while the archive can't be reached.
      */
-    suspend fun episodeAfterRolled(rolled: JrwiItem, audio: Boolean): JrwiItem? {
+    suspend fun episodeAfterRolled(rolled: JrwiItem): JrwiItem? {
         val last = rolled.covers.lastOrNull() ?: return null
         if (api.has(JrwiFeature.ROLLED) == false) return null
         return try {
-            api.getAfter(last, kind = if (audio) "audio" else "video").next
+            api.getAfter(last).next
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

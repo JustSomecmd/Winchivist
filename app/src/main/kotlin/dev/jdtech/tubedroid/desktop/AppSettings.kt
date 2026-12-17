@@ -40,6 +40,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     var afterRolledEnd: String by stored<String>("after_rolled_end", AFTER_ROLLED_NEXT)
 
     /**
+     * How the next JRWI episode plays when it has both versions and neither is on this PC:
+     * [NEXT_AS_VIDEO] or [NEXT_AS_AUDIO]. A version that's downloaded plays first.
+     */
+    var jrwiNextAs: String by stored<String>("jrwi_next_as", NEXT_AS_VIDEO)
+
+    /**
      * Whether the player's controls float over the video, as on Jellyfin, rather than sit above and
      * below it.
      */
@@ -344,6 +350,8 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     companion object {
         const val AFTER_ROLLED_NEXT = "next"
         const val AFTER_ROLLED_ROLLED = "rolled"
+        const val NEXT_AS_VIDEO = "video"
+        const val NEXT_AS_AUDIO = "audio"
         const val SPONSORBLOCK_BUTTON = "button"
         const val SPONSORBLOCK_AUTO = "auto"
         const val SPONSORBLOCK_OFF = "off"

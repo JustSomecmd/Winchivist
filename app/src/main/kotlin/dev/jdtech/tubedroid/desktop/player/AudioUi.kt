@@ -160,7 +160,7 @@ fun AudioBar(audio: AudioPlayer, modifier: Modifier = Modifier) {
                                 ?.takeIf { session.showUpNext }
                                 ?.let { next ->
                                     val left = (session.duration - session.position).toInt()
-                                    "Up next in ${left.coerceAtLeast(0)} s: $next"
+                                    "${upNextWhen(session, left.coerceAtLeast(0))}: $next"
                                 }
                         Text(
                             text = error ?: soon ?: item?.subtitle.orEmpty(),

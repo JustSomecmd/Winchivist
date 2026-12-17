@@ -93,32 +93,52 @@ internal class JrwiPlaybackSource(
     }
 
     /**
-     * The episode after [current] in its show and tab, as the show's page lists it. Only the audio
-     * goes on, and only to an episode that has audio: it stops before one without.
+     * The episode after [current] in its show and tab, as the show's page lists it, when it can
+     * play in either version. Only the audio goes on through the show.
      */
     private suspend fun nextEpisode(current: PlayItem): JrwiItem? {
         if (!request.audio) return null
         val item = items[current.id] ?: return null
         following?.let { (id, next) -> if (id == item.id) return next }
-        val next = repository.nextToHear(item)?.takeIf { it.audio != null && !it.locked }
+        val next = repository.nextToHear(item)?.takeIf { repository.followsAsAudio(it) != null }
         following = item.id to next
         return next
     }
 
+    // Whether [next] plays here, as audio, rather than as its video in the video player
+    private fun asAudio(next: JrwiItem): Boolean = repository.followsAsAudio(next) == true
+
     override suspend fun nextTitle(current: PlayItem): String? = nextEpisode(current)?.title
 
     override suspend fun upNext(current: PlayItem): UpNext? =
-        nextEpisode(current)?.let { UpNext(it.title, repository.api.fileUrl(it.thumbnail)) }
+        nextEpisode(current)?.let {
+            UpNext(it.title, repository.api.fileUrl(it.thumbnail), elsewhere = !asAudio(it))
+        }
 
     override suspend fun next(current: PlayItem): PlayItem? {
-        val next = nextEpisode(current) ?: return null
+        val next = nextEpisode(current)?.takeIf(::asAudio) ?: return null
         // From where it was left, or else from its start
         return play(whole(next), fromStart = false, startAt = null)
+    }
+
+    override suspend fun handOff(current: PlayItem, picked: Pick?): PlayerRequest? {
+        if (!request.audio) return null
+        val item = items[current.id] ?: return null
+        val video =
+            when (picked) {
+                null -> nextEpisode(current)?.takeIf { !asAudio(it) }
+                Pick.ROLLED -> null
+                Pick.NEXT -> rolledAfter(item).next?.takeIf { !asAudio(it) }
+                Pick.NEXT_OTHER ->
+                    rolledAfter(item).next?.takeIf { asAudio(it) && it.video != null }
+            } ?: return null
+        return repository.videoRequest(video)
     }
 
     private suspend fun rolledAfter(item: JrwiItem): Rolled {
         rolled?.let { if (it.after == item.id) return it }
         val audible = { it: JrwiItem -> it.takeIf { it.audio != null && !it.locked } }
+        val playable = { it: JrwiItem -> it.takeIf { repository.followsAsAudio(it) != null } }
         if (item.covers.isNotEmpty()) {
             // A Rolled ending: the next Rolled in its tab, and the episode after those it's about,
             // kept from the question at that episode's end when it was played from there
@@ -132,14 +152,14 @@ internal class JrwiPlaybackSource(
                 }
             val episode =
                 following?.takeIf { it.first == item.id && episodeKeptFor == item.id }?.second
-                    ?: repository.episodeAfterRolled(item, audio = true)?.let(audible)
+                    ?: repository.episodeAfterRolled(item)?.let(playable)
             return Rolled(item.id, nextRolled, episode).also { rolled = it }
         }
         val answer = repository.after(item, audio = true)
         return Rolled(
                 item.id,
                 answer?.rolledNow?.firstNotNullOfOrNull(audible),
-                answer?.next?.let(audible),
+                answer?.next?.let(playable),
             )
             .also { rolled = it }
     }
@@ -153,25 +173,33 @@ internal class JrwiPlaybackSource(
         // After a Rolled about the show's last episode there's nothing to choose between
         if (afterRolled && after.next == null) return null
         if (!afterRolled && after.rolled == null) return null
+        val next = after.next
         return AfterChoice(
             rolled = after.rolled?.let { UpNext(it.title, api.fileUrl(it.thumbnail)) },
             rolledWatched = after.rolled?.progress?.finished == true,
-            next = after.next?.let { UpNext(it.title, api.fileUrl(it.thumbnail)) },
+            next =
+                next?.let { UpNext(it.title, api.fileUrl(it.thumbnail), elsewhere = !asAudio(it)) },
             afterRolled = afterRolled,
+            otherVersion = next != null && next.audio != null && next.video != null,
         )
     }
 
-    override suspend fun choose(current: PlayItem, rolled: Boolean): PlayItem? {
+    override suspend fun choose(current: PlayItem, picked: Pick): PlayItem? {
         val item = items[current.id] ?: return null
         val after = rolledAfter(item)
-        val picked = (if (rolled) after.rolled else after.next) ?: return null
+        val chosen =
+            when (picked) {
+                Pick.ROLLED -> after.rolled
+                Pick.NEXT -> after.next?.takeIf(::asAudio)
+                Pick.NEXT_OTHER -> after.next?.takeIf { !asAudio(it) && it.audio != null }
+            } ?: return null
         // After a Rolled chosen at an episode's end, on to the episode after this one, not the
         // Rolled's own next. A Rolled chosen at a Rolled's end works its own out at its end
-        if (rolled && item.covers.isEmpty()) {
-            following = picked.id to after.next
-            episodeKeptFor = picked.id
+        if (picked == Pick.ROLLED && item.covers.isEmpty()) {
+            following = chosen.id to after.next
+            episodeKeptFor = chosen.id
         }
-        return play(whole(picked), fromStart = false, startAt = null)
+        return play(whole(chosen), fromStart = false, startAt = null)
     }
 
     // The show's list leaves out what only a single item has, its transcript among them, so an
@@ -390,8 +418,16 @@ private class ThroughShow(private val start: PlaybackSource, private val app: Ap
     // Where what plays now came from
     @Volatile private var playing: PlaybackSource = start
 
-    // What follows an episode, looked up once: the episode's ID, the next one, and how it plays
-    private class Following(val after: Long, val item: JrwiItem?, val request: PlayerRequest?)
+    // What follows an episode, looked up once: the episode's ID, the next one, how its video plays
+    // here and its audio in the audio player, and whether it plays as audio when nothing else is
+    // asked for
+    private data class Following(
+        val after: Long,
+        val item: JrwiItem?,
+        val request: PlayerRequest?,
+        val audio: PlayerRequest? = null,
+        val asAudio: Boolean = false,
+    )
 
     @Volatile private var following: Following? = null
 
@@ -424,10 +460,26 @@ private class ThroughShow(private val start: PlaybackSource, private val app: Ap
 
     private suspend fun after(episode: JrwiItem): Following {
         following?.let { if (it.after == episode.id) return it }
-        val next = app.jrwi.nextToSee(episode)
-        val request =
-            next?.takeIf { it.video != null && !it.locked }?.let { app.jrwi.videoRequest(it) }
-        return Following(episode.id, next, request).also { following = it }
+        return following(episode.id, app.jrwi.nextToSee(episode)).also { following = it }
+    }
+
+    /**
+     * How [next] can follow the episode [after]: its video here, its audio in the audio player, and
+     * which of the two plays unless the other is asked for.
+     */
+    private suspend fun following(after: Long, next: JrwiItem?): Following {
+        val asAudio =
+            next?.let { app.jrwi.followsAsAudio(it) } ?: return Following(after, null, null)
+        val video = next.takeIf { it.video != null }?.let { app.jrwi.videoRequest(it) }
+        val audio = next.audio?.let { PlayerRequest.Jrwi(it.postId, audio = true) }
+        // As audio by the rule, or when the video can't play here
+        return Following(
+            after,
+            next,
+            video,
+            audio,
+            asAudio = audio != null && (asAudio || video == null),
+        )
     }
 
     // The next episode when there's one that can play. Null too when it can't be found out now
@@ -453,9 +505,18 @@ private class ThroughShow(private val start: PlaybackSource, private val app: Ap
                     ?.let { app.jrwi.videoRequest(it) }
                     ?.let { rolled to it }
             } ?: (null to null)
-        val next = answer?.next?.takeIf { it.video != null && !it.locked }
-        val following = Following(episode.id, next, next?.let { app.jrwi.videoRequest(it) })
-        return Rolled(episode.id, item, request, following).also { rolled = it }
+        // With no Rolled about it, the show's own next, as the show's page lists it
+        val next =
+            if (answer != null) answer.next
+            else
+                try {
+                    app.jrwi.nextToSee(episode)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+        return Rolled(episode.id, item, request, following(episode.id, next)).also { rolled = it }
     }
 
     // A Rolled ending: the next Rolled in its tab, and the episode after those it's about, kept
@@ -473,49 +534,68 @@ private class ThroughShow(private val start: PlaybackSource, private val app: Ap
                 null
             }
         val rolledRequest = nextRolled?.let { app.jrwi.videoRequest(it) }
-        val episode =
-            kept?.item ?: app.jrwi.episodeAfterRolled(rolled, audio = false)?.let(playable)
-        val next =
-            Following(
-                rolled.id,
-                episode,
-                kept?.request ?: episode?.let { app.jrwi.videoRequest(it) },
-            )
+        val next = kept ?: following(rolled.id, app.jrwi.episodeAfterRolled(rolled))
         return Rolled(rolled.id, nextRolled?.takeIf { rolledRequest != null }, rolledRequest, next)
     }
 
+    /**
+     * "Where to next?" at the end of every episode of a show, as on the phone: the Rolled meant for
+     * now, if any, and the next episode in the version it plays in, with the other version offered.
+     */
     override suspend fun afterChoice(current: PlayItem): AfterChoice? {
         val episode = episode(current) ?: return null
         val after = rolledAfter(episode)
         val rolled = after.rolled?.takeIf { after.rolledRequest != null }
-        val next = after.next.item?.takeIf { after.next.request != null }
+        val following = after.next
+        val next = following.item?.takeIf { following.request != null || following.audio != null }
         val afterRolled = episode.covers.isNotEmpty()
         // After a Rolled about the show's last episode there's nothing to choose between
         if (afterRolled && next == null) return null
-        if (!afterRolled && rolled == null) return null
+        if (rolled == null && next == null) return null
         val api = app.jrwi.api
         return AfterChoice(
             rolled = rolled?.let { UpNext(it.title, api.fileUrl(it.thumbnail)) },
             rolledWatched = rolled?.progress?.finished == true,
-            next = next?.let { UpNext(it.title, api.fileUrl(it.thumbnail)) },
+            next =
+                next?.let {
+                    UpNext(it.title, api.fileUrl(it.thumbnail), elsewhere = following.asAudio)
+                },
             afterRolled = afterRolled,
+            otherVersion = following.request != null && following.audio != null,
         )
     }
 
-    override suspend fun choose(current: PlayItem, rolled: Boolean): PlayItem? {
+    override suspend fun choose(current: PlayItem, picked: Pick): PlayItem? {
         val episode = episode(current) ?: return null
         val after = rolledAfter(episode)
-        val request = (if (rolled) after.rolledRequest else after.next.request) ?: return null
+        val next = after.next
+        val request =
+            when (picked) {
+                Pick.ROLLED -> after.rolledRequest
+                Pick.NEXT -> next.request?.takeIf { !next.asAudio }
+                Pick.NEXT_OTHER -> next.request?.takeIf { next.asAudio }
+            } ?: return null
         // After a Rolled chosen at an episode's end, on to the episode after this one, not the
         // Rolled's own next. A Rolled chosen at a Rolled's end works its own out at its end
         after.rolled
-            ?.takeIf { rolled && episode.covers.isEmpty() }
+            ?.takeIf { picked == Pick.ROLLED && episode.covers.isEmpty() }
             ?.let {
-                following = Following(it.id, after.next.item, after.next.request)
+                following = next.copy(after = it.id)
                 episodeKeptFor = it.id
             }
         val source = FromThisPc(serverSource(app, request), app)
         return source.first().from(source)
+    }
+
+    /** The next episode's audio, when that's what was picked or plays unless asked otherwise. */
+    override suspend fun handOff(current: PlayItem, picked: Pick?): PlayerRequest? {
+        val episode = episode(current) ?: return of(current).handOff(current, picked)
+        val next = rolledAfter(episode).next
+        return when (picked) {
+            Pick.NEXT -> next.audio?.takeIf { next.asAudio }
+            Pick.NEXT_OTHER -> next.audio?.takeIf { !next.asAudio }
+            else -> null
+        }
     }
 
     override suspend fun nextTitle(current: PlayItem): String? {
@@ -577,8 +657,8 @@ private class FromThisPc(private val inner: PlaybackSource, private val app: App
     override suspend fun next(current: PlayItem): PlayItem? =
         inner.next(current)?.let { onThisPc(it) }
 
-    override suspend fun choose(current: PlayItem, rolled: Boolean): PlayItem? =
-        inner.choose(current, rolled)?.let { onThisPc(it) }
+    override suspend fun choose(current: PlayItem, picked: Pick): PlayItem? =
+        inner.choose(current, picked)?.let { onThisPc(it) }
 
     override suspend fun reload(current: PlayItem, seconds: Double): PlayItem? =
         inner.reload(current, seconds)?.let { onThisPc(it) }

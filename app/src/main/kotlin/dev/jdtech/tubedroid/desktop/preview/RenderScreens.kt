@@ -313,9 +313,10 @@ private fun render(args: Array<String>) {
             PlayerRequest.Jrwi(SampleArchive.episodes[1].id, audio = true),
             position = 11_383.0,
             duration = 11_395.0,
+            // As Settings has it unless changed, the next episode plays as its video
             upNext =
                 SampleArchive.episodes[2].let {
-                    UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail))
+                    UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail), elsewhere = true)
                 },
         )
         capture("audio-bar-up-next")
@@ -337,8 +338,9 @@ private fun render(args: Array<String>) {
                     rolledWatched = false,
                     next =
                         SampleArchive.episodes[2].let {
-                            UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail))
+                            UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail), elsewhere = true)
                         },
+                    otherVersion = true,
                 ),
             choiceSeconds = 5,
         )
@@ -574,6 +576,24 @@ private fun render(args: Array<String>) {
         jrwiOsdSession.showForPreview(position = 4192.0, duration = 11395.0, chapters = emptyList())
         val jrwiOsdScene = osdSceneOf(jrwiOsdSession)
         osdShot(jrwiOsdScene, "player-osd-jrwi", turns = 5)
+        // At its end: where to next, the next episode as audio, as on this PC, and its video
+        jrwiOsdSession.showForPreview(
+            position = 11395.0,
+            duration = 11395.0,
+            chapters = emptyList(),
+            afterChoice =
+                AfterChoice(
+                    rolled = null,
+                    rolledWatched = false,
+                    next =
+                        SampleArchive.episodes[2].let {
+                            UpNext(it.title, graph.jrwi.api.fileUrl(it.thumbnail), elsewhere = true)
+                        },
+                    otherVersion = true,
+                ),
+            choiceSeconds = 5,
+        )
+        osdShot(jrwiOsdScene, "player-osd-where-next", turns = 5)
         jrwiOsdScene.close()
 
         // The window's own bar as a maximized window has it, with the button that brings it back
