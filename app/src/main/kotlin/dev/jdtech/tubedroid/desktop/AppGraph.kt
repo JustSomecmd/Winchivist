@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.Holdings
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
@@ -53,6 +54,10 @@ class AppGraph(val settings: AppSettings) {
     val sharedSettings =
         SharedSettingsSync(settings, coordinator, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     val jrwiDownloads = JrwiDownloader(this)
+    /**
+     * What this PC holds told to the coordinator, and hand-overs and changed transcripts taken in.
+     */
+    val holdings = Holdings(this)
     val audio = AudioPlayer(this)
     val compute = ComputeBox(this)
 

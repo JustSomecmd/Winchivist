@@ -74,6 +74,7 @@ class JrwiDownloader(private val app: AppGraph) {
                 showId = item.show,
                 season = item.season,
                 episode = item.episode,
+                post = if (audio) item.audio?.postId else item.video?.postId,
             )
         val id: String?
         if (audio) {

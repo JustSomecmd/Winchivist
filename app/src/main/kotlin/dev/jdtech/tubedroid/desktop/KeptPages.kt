@@ -228,6 +228,31 @@ class KeptPages(
         if (kept.audio) keepFile(jrwi.fileUrl(item.audio?.image), keys)
     }
 
+    /**
+     * Fetches again the transcript kept with the episode's download [kept], after the archiver
+     * changed it or its timing, with the episode's page, and nothing else. Returns the transcript,
+     * or null when there's none or it couldn't be had.
+     */
+    suspend fun refreshTranscript(kept: Kept): JrwiTranscript? {
+        if (madeUp) return null
+        val episode = kept.episode ?: return null
+        val keys = linkedSetOf<String>()
+        val transcript = oneAtATime.withLock {
+            withContext(Dispatchers.IO) {
+                val item = quietly { jrwi.getItem(episode.item) } ?: return@withContext null
+                item.posts().forEach { post ->
+                    write(itemKey(post), JrwiItem.serializer(), item, keys)
+                }
+                val post = item.transcriptPost(kept.audio) ?: return@withContext null
+                val read = quietly { jrwi.getTranscript(post) } ?: return@withContext null
+                write(transcriptKey(post), JrwiTranscript.serializer(), read, keys)
+                read
+            }
+        }
+        if (keys.isNotEmpty()) downloads.notePages(kept.id, keys.toList(), whole = false)
+        return transcript
+    }
+
     // Downloads whose audio player picture is being fetched this session, so each is asked once
     private val pictureAsked = ConcurrentHashMap.newKeySet<String>()
 

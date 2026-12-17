@@ -63,6 +63,7 @@ import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
+import dev.jdtech.tubedroid.desktop.ui.AlsoDownloadedOn
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.ColumnScrollbar
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
@@ -355,6 +356,12 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                     }
                 },
                 posterWidth = 440.dp,
+                underTitle = {
+                    AlsoDownloadedOn(
+                        youtubeId = video.youtubeId,
+                        modifier = Modifier.padding(top = Spacings.small),
+                    )
+                },
                 buttons = {
                     DetailButton(
                         icon = "ic_play",

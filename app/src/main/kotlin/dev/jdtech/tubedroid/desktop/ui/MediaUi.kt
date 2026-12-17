@@ -533,6 +533,8 @@ fun DetailHeader(
     buttons: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
     details: @Composable ColumnScope.() -> Unit = {},
+    /** Under the title and its details, such as which other devices have it downloaded. */
+    underTitle: @Composable ColumnScope.() -> Unit = {},
 ) {
     val background = MaterialTheme.colorScheme.background
     Box(modifier = modifier.fillMaxWidth()) {
@@ -571,6 +573,7 @@ fun DetailHeader(
                         modifier = Modifier.padding(top = Spacings.small),
                     )
                 }
+                Column(content = underTitle)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacings.small),

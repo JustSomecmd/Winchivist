@@ -77,6 +77,11 @@ data class KeptEpisode(
     val showId: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
+    /**
+     * The archive's post of the version on this PC: the audio's or the archived video's. Null in
+     * records from before posts were kept, until it's looked up.
+     */
+    val post: Long? = null,
 )
 
 /**
@@ -122,6 +127,11 @@ data class Kept(
     val pages: List<String> = emptyList(),
     /** Whether [pages] is all there is to keep for it. */
     val paged: Boolean = false,
+    /**
+     * For an archived video the archiver deleted once TubeArchivist had it from YouTube: the
+     * YouTube ID of TubeArchivist's copy, which takes its place. It goes once that copy is whole.
+     */
+    val replacedBy: String? = null,
 ) {
     val whole: Boolean
         get() = state == DONE
@@ -235,6 +245,7 @@ class Downloads(
     private suspend fun goOn() {
         if (madeUp) return
         tidy()
+        goOnWithHandOvers()
         items
             .filter { it.kept != null && it.state == LocalDownload.State.QUEUED }
             .reversed()
@@ -416,6 +427,85 @@ class Downloads(
         save()
     }
 
+    /** Notes the archive's post of [id]'s version, for a record from before posts were kept. */
+    fun notePost(id: String, post: Long) {
+        val entry = record[id] ?: return
+        val episode = entry.episode ?: return
+        if (episode.post == post) return
+        record[id] = entry.copy(episode = episode.copy(post = post))
+        save()
+    }
+
+    /**
+     * The archiver deleted the archived video [id] is a download of, as TubeArchivist has it from
+     * YouTube as [youtubeId]: TubeArchivist's copy is downloaded in its place, and the archived one
+     * goes once that's whole, with the post's files saved with it moving over. Nothing happens
+     * without TubeArchivist set up, so the archived copy stays. Returns whether it's under way.
+     */
+    fun handOver(id: String, youtubeId: String): Boolean {
+        if (madeUp || !api.isConfigured) return false
+        val old = record[id] ?: return false
+        if (old.service != Kept.JRWI || old.audio || id == youtubeId) return false
+        if (old.replacedBy != youtubeId) {
+            record[id] = old.copy(replacedBy = youtubeId)
+            save()
+        }
+        if (!old.whole) {
+            // What was on its way of the archived file is of no use now
+            stop(id)
+            items.removeAll { it.id == id }
+        }
+        when {
+            isKept(youtubeId) -> dropReplaced(youtubeId)
+            isActive(youtubeId) -> {}
+            record[youtubeId] != null -> resume(youtubeId)
+            else -> startById(youtubeId, old.episode)
+        }
+        return true
+    }
+
+    /**
+     * The archived videos waiting for TubeArchivist's copy, and the copies that aren't asked for.
+     */
+    private fun goOnWithHandOvers() {
+        if (!api.isConfigured) return
+        record.values
+            .filter { it.replacedBy != null }
+            .forEach { old ->
+                val youtubeId = old.replacedBy ?: return@forEach
+                when {
+                    isKept(youtubeId) -> dropReplaced(youtubeId)
+                    record[youtubeId] == null -> startById(youtubeId, old.episode)
+                }
+            }
+    }
+
+    /**
+     * Takes off this PC the archived videos that [youtubeId], now whole, replaces: their own file
+     * and what was left of one. The post's files saved with them stay, and go with the new copy.
+     */
+    private fun dropReplaced(youtubeId: String) {
+        val now = record[youtubeId]?.takeIf { it.whole } ?: return
+        val replaced = record.values.filter { it.replacedBy == youtubeId }
+        if (replaced.isEmpty()) return
+        val moved = (now.files + replaced.flatMap { it.files }).distinct()
+        record[youtubeId] = now.copy(files = moved)
+        replaced.forEach { old ->
+            record.remove(old.id)
+            stop(old.id)
+            items.removeAll { it.id == old.id }
+        }
+        save()
+        val folder = root
+        scope.launch {
+            replaced.forEach { old -> stopping.remove(old.id)?.join() }
+            withContext(Dispatchers.IO) {
+                replaced.forEach { old -> deleteFiles(folder, listOf(old.file, old.file + PART)) }
+            }
+            whenGone()
+        }
+    }
+
     /** Stops a download that's kept track of, with what it has kept for going on. */
     fun pause(id: String) {
         val entry = record[id] ?: return
@@ -456,23 +546,31 @@ class Downloads(
         stop(id)
         items.removeAll { it.id == id }
         save()
+        // An archived video waiting for this copy goes with it
+        record.values.filter { it.replacedBy == id }.forEach { remove(it.id) }
         val folder = root
         scope.launch {
             // A download that's being stopped lets go of its file first
             stopping.remove(id)?.join()
             withContext(Dispatchers.IO) {
-                (listOf(entry.file, entry.file + PART) + entry.files).forEach { path ->
-                    val file = fileIn(folder, path) ?: return@forEach
-                    file.delete()
-                    // The folders made for it go when they're left empty, up to the downloads
-                    // folder
-                    var parent = file.parentFile
-                    while (parent != null && parent != folder && parent.delete()) {
-                        parent = parent.parentFile
-                    }
-                }
+                deleteFiles(folder, listOf(entry.file, entry.file + PART) + entry.files)
             }
             whenGone()
+        }
+    }
+
+    /**
+     * Deletes [paths] in [folder], and the folders made for them when they're left empty, up to the
+     * downloads folder.
+     */
+    private fun deleteFiles(folder: File, paths: List<String>) {
+        paths.forEach { path ->
+            val file = fileIn(folder, path) ?: return@forEach
+            file.delete()
+            var parent = file.parentFile
+            while (parent != null && parent != folder && parent.delete()) {
+                parent = parent.parentFile
+            }
         }
     }
 
@@ -520,6 +618,7 @@ class Downloads(
                     record[id] = it.copy(state = Kept.DONE, error = null)
                     save()
                 }
+                dropReplaced(id)
                 plain.remove(id)
                 stateOf(id)?.let {
                     update(

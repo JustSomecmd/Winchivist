@@ -56,10 +56,12 @@ import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.player.episodeTitle
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.screens.RefreshButton
+import dev.jdtech.tubedroid.desktop.ui.AlsoDownloadedOn
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.CardShape
 import dev.jdtech.tubedroid.desktop.ui.ColumnScrollbar
@@ -560,6 +562,12 @@ fun JellyfinItemScreen(itemId: String) {
                 DetailHeader(
                     title = if (episode) episodeName(item) else item.name.orEmpty(),
                     info = itemInfo(item),
+                    underTitle = {
+                        AlsoDownloadedOn(
+                            jellyfinId = Links.jellyfinId(item.id),
+                            modifier = Modifier.padding(top = Spacings.small),
+                        )
+                    },
                     backdrop = {
                         JellyfinImage(
                             url = backdropUrl(app.jellyfin, item),

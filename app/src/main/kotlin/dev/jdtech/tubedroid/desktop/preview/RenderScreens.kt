@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import com.sun.net.httpserver.HttpServer
+import dev.jdtech.jellyfin.coordinator.CoordinatorHolder
 import dev.jdtech.jellyfin.tubearchivist.TaBiggestChannel
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.jellyfin.tubearchivist.TaChannelNav
@@ -201,8 +202,10 @@ private fun render(args: Array<String>) {
         capture("channel")
         shell.current.retain<ChannelModel>("channel") { error("no channel") }.onServer = true
         capture("channel-manage")
+        graph.holdings.shownForPreview = listOf(CoordinatorHolder(device = "Pixel"))
         shell.open(Route.Video(SampleData.videos[0].youtubeId))
         capture("video")
+        graph.holdings.shownForPreview = null
         shell.current.retain<VideoModel>("video") { error("no video") }.onServer = true
         capture("video-manage")
         shell.open(Route.Playlist(SampleData.playlists[0].id))
@@ -256,8 +259,12 @@ private fun render(args: Array<String>) {
         graph.pages.showForPreview()
         shell.open(Route.JrwiShowPage(SampleArchive.shows[0].id))
         capture("jrwi-show")
+        // Held on the phone too, as the coordinator would say
+        graph.holdings.shownForPreview =
+            listOf(CoordinatorHolder(device = "Pixel", kinds = listOf("video")))
         shell.open(Route.JrwiPost(SampleArchive.episodes[1].id))
         capture("jrwi-item")
+        graph.holdings.shownForPreview = null
         shell.open(Route.JrwiSearch(show = SampleArchive.shows[0].id))
         capture("jrwi-search")
         shell.select(Section.JRWI_ARCHIVER)

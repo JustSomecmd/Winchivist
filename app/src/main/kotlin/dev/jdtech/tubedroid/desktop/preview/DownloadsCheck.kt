@@ -1,10 +1,12 @@
 package dev.jdtech.tubedroid.desktop.preview
 
+import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.Downloads
 import dev.jdtech.tubedroid.desktop.Kept
+import dev.jdtech.tubedroid.desktop.KeptEpisode
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import java.io.File
 import java.io.IOException
@@ -79,6 +81,22 @@ internal suspend fun checkDownloads() {
         exchange.sendResponseHeaders(404, -1)
         exchange.close()
     }
+    // An archived video, and TubeArchivist's copy that takes its place once it's handed over
+    val archived = ByteArray(200_000).also { Random(8).nextBytes(it) }
+    val fromYoutube = ByteArray(300_000).also { Random(9).nextBytes(it) }
+    server.createContext("/media/archived.bin") { exchange -> whole(exchange, archived) }
+    server.createContext("/media/youtube.bin") { exchange -> whole(exchange, fromYoutube) }
+    server.createContext("/api/video/yt-check/") { exchange ->
+        val body =
+            """{"youtube_id": "yt-check", "title": "An episode", "media_url": "/media/youtube.bin",
+              |"media_size": ${fromYoutube.size}, "channel": {"channel_id": "UCcheck",
+              |"channel_name": "A channel"}}"""
+                .trimMargin()
+                .toByteArray()
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(200, body.size.toLong())
+        exchange.responseBody.use { it.write(body) }
+    }
     server.start()
     try {
         val path = "TubeArchivist/A channel/A video [check].bin"
@@ -150,8 +168,50 @@ internal suspend fun checkDownloads() {
             file?.exists() != true && !File(folder, "TubeArchivist").exists()
         }
         expect(second.onThisPc(Kept.TUBEARCHIVIST).isEmpty()) { "The record still lists it" }
+
+        // Handed over: TubeArchivist's copy is downloaded, and the archived one goes once it's
+        // whole, leaving the post's files saved with it to the new copy
+        val third =
+            Downloads(settings, TaApi(settings)) { address -> "${settings.url}$address" to null }
+        val archivedPath = "JRWI/A show/An episode [jrwi-7].bin"
+        val episode = KeptEpisode(item = 7, show = "A show", post = 70)
+        third.startKept(
+            Kept(
+                id = "jrwi:archived",
+                service = Kept.JRWI,
+                title = "An episode",
+                group = "A show",
+                file = archivedPath,
+                source = "/media/archived.bin",
+                episode = episode,
+            )
+        )
+        until("the archived video to finish") { third.isKept("jrwi:archived") }
+        val notes = File(folder, "JRWI/A show/An episode [jrwi-7] files/notes.txt")
+        notes.parentFile.mkdirs()
+        notes.writeText("Notes")
+        third.noteFile("jrwi:archived", notes)
+        expect(third.handOver("jrwi:archived", "yt-check")) { "The hand-over didn't start" }
+        until("TubeArchivist's copy to take its place") {
+            third.isKept("yt-check") && third.keptOf("jrwi:archived") == null
+        }
+        val replacement = third.keptOf("yt-check")
+        expect(replacement?.episode?.item == 7L) {
+            "TubeArchivist's copy isn't the episode: ${replacement?.episode}"
+        }
+        expect(third.fileOf("yt-check")?.readBytes()?.contentEquals(fromYoutube) == true) {
+            "TubeArchivist's copy isn't what the server has"
+        }
+        until("the archived file to go") { !File(folder, archivedPath).exists() }
+        expect(notes.isFile) { "The post's files went with the archived video" }
+        expect(replacement?.files?.any { it.endsWith("notes.txt") } == true) {
+            "The post's files didn't move to TubeArchivist's copy: ${replacement?.files}"
+        }
+        third.remove("yt-check")
+        until("the replacement and its files to go") { !notes.exists() }
         println(
-            "Downloads check passed: paused at $had of $size bytes, went on from there. " +
+            "Downloads check passed: paused at $had of $size bytes, went on from there; " +
+                "an archived video handed over to TubeArchivist's copy, the post's files kept. " +
                 "Asked for: $asked"
         )
     } finally {
@@ -173,6 +233,16 @@ private suspend fun until(what: String, withinMs: Long = 20_000, done: () -> Boo
 
 /** The record's text, or nothing while it's being written anew. */
 private fun read(record: File): String = runCatching { record.readText() }.getOrDefault("")
+
+/** All of [bytes], whatever was asked. */
+private fun whole(exchange: HttpExchange, bytes: ByteArray) {
+    try {
+        exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    } catch (e: IOException) {
+        // The downloader hung up
+    }
+}
 
 private fun expect(right: Boolean, wrong: () -> String) {
     if (!right) error("Downloads check: ${wrong()}")

@@ -62,6 +62,7 @@ import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.screens.DownloadProgress
+import dev.jdtech.tubedroid.desktop.ui.AlsoDownloadedOn
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.KeptNotice
 import dev.jdtech.tubedroid.desktop.ui.ListScrollbar
@@ -719,6 +720,11 @@ private fun JrwiItemDetails(model: JrwiItemModel, item: JrwiItem) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        // Its YouTube upload held elsewhere is its video too
+        AlsoDownloadedOn(
+            jrwiItem = item.id,
+            youtubeId = item.video?.youtubeId?.takeIf { item.video?.isYoutube == true },
+        )
         if (item.locked) {
             Text(text = "Your tier can't see this post", color = MaterialTheme.colorScheme.error)
         }

@@ -159,6 +159,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     /** A Windows notification when the coordinator finds a video taken off YouTube. */
     var notifyRemoved: Boolean by storedBoolean("notify_removed", true)
 
+    /**
+     * When this PC's archived video downloads were last looked up for hand-overs to TubeArchivist,
+     * in milliseconds.
+     */
+    var handOversChecked: String? by stored<String?>("hand_overs_checked", null)
+
     /** Whether closing the window leaves Winchivist running in the system tray. */
     var keepInTray: Boolean by storedBoolean("keep_in_tray", false)
 
