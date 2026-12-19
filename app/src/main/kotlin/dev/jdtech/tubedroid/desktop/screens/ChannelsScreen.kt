@@ -203,7 +203,8 @@ class ChannelsModel(
         }
         val read = quietly {
             coordinator.api.getChannelSizes(sort = "name", order = "asc")
-        }?.takeIf { it.indexed != null }
+        }
+            ?.takeIf { it.indexed != null }
         hasSizes = read != null
         sizesRead = read ?: sizesRead
         return read

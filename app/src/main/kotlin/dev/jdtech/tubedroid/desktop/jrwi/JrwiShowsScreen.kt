@@ -1,6 +1,7 @@
 package dev.jdtech.tubedroid.desktop.jrwi
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -35,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,16 +47,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiPage
 import dev.jdtech.jellyfin.jrwi.JrwiShow
@@ -75,6 +88,7 @@ import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.bleed
 import dev.jdtech.tubedroid.desktop.ui.fullDate
 import dev.jdtech.tubedroid.desktop.ui.opensTabs
+import dev.jdtech.tubedroid.desktop.ui.relativeDate
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -192,13 +206,18 @@ class JrwiShowsModel(private val repository: JrwiRepository, private val scope: 
     }
 }
 
-/** The archive's shows as tiles, each with its picture, or the JRWI logo shown whole. */
+/**
+ * The archive's shows as tiles of colour, as a desktop library's genre tiles: each in its show's
+ * colours with its picture at its start, as many to a row as the window fits.
+ */
 @Composable
 fun JrwiShowsScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model = rememberPageModel("jrwi-shows") { scope -> JrwiShowsModel(app.jrwi, scope) }
     val shows = app.jrwi.shows
+    // Each show's picture read again once a run, kept on this PC
+    LaunchedEffect(shows) { app.jrwiLook.follow(shows) }
     JrwiTheme {
         JrwiPage {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -216,14 +235,14 @@ fun JrwiShowsScreen() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyVerticalGrid(
                         state = model.gridState,
-                        columns = GridCells.Adaptive(minSize = 280.dp),
+                        columns = GridCells.Adaptive(minSize = 380.dp),
                         contentPadding = PaddingValues(PagePadding),
                         horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
                         verticalArrangement = Arrangement.spacedBy(Spacings.medium),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(shows, key = { it.id }) { show ->
-                            JrwiShowCard(
+                            JrwiShowBand(
                                 show = show,
                                 onClick = { navigator.open(Route.JrwiShowPage(show.id)) },
                             )
@@ -240,51 +259,86 @@ fun JrwiShowsScreen() {
 private val JrwiShow.hasLogo: Boolean
     get() = poster == null && banner == null
 
-/** A show's tile: its picture, or the JRWI logo whole on the purple glow, its name and posts. */
+/**
+ * A show's tile: a band in its colour, with the site's pattern moved to that colour, its picture at
+ * its start in the picture's own shape (square for the JRWI logo, and until it has been read once),
+ * a stripe in its accent, its name large, and its posts in the accent with the newest one's age. It
+ * lifts a little under the mouse.
+ */
 @Composable
-private fun JrwiShowCard(show: JrwiShow, onClick: () -> Unit) {
+private fun JrwiShowBand(show: JrwiShow, onClick: () -> Unit) {
+    val look = LocalApp.current.jrwiLook
+    val colours = look.coloursOf(show.id) ?: ShowColours(JrwiPurple.Sheet, JrwiPurple.Accent)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    Column(
+    val pattern = look.pattern
+    val spot = rememberWindowSpot()
+    val width = windowWidthPx()
+    val shape = look.shapeOf(show.id)?.takeIf { !show.hasLogo } ?: 1f
+    val pictureWidth = (BAND_HEIGHT * shape).coerceIn(56.dp, 200.dp)
+    val lift by animateFloatAsState(if (hovered) 1f else 0f, label = "lift")
+    Row(
         modifier =
-            Modifier.hoverable(hover)
+            Modifier.fillMaxWidth()
+                .height(BAND_HEIGHT)
+                .graphicsLayer { translationY = -2.dp.toPx() * lift }
+                .shadow((6 * lift).dp, RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(6.dp))
+                .background(colours.main)
+                .windowSpot(spot)
+                .drawBehind {
+                    pattern?.let { drawSitePattern(it, spot.offset, width, colours.main) }
+                    // A little lighter under the mouse
+                    if (lift > 0f) drawRect(Color.White.copy(alpha = 0.06f * lift))
+                }
+                .border(1.dp, colours.accent.copy(alpha = 0.55f * lift), RoundedCornerShape(6.dp))
+                .hoverable(hover)
                 .pointerHoverIcon(PointerIcon.Hand)
-                .clip(JrwiShape)
                 .opensTabs(onClick)
                 .clickable(onClick = onClick)
     ) {
         Box(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(JrwiShape)
-                    .background(JrwiColors.Picture)
-                    .border(
-                        width = 2.dp,
-                        color =
-                            if (hovered) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        shape = JrwiShape,
-                    )
+            modifier = Modifier.fillMaxHeight().width(pictureWidth).background(JrwiColors.Picture)
         ) {
-            JrwiShowPicture(show = show, modifier = Modifier.fillMaxSize(), logoPadding = 20.dp)
+            JrwiShowPicture(show = show, modifier = Modifier.fillMaxSize(), logoPadding = 10.dp)
         }
-        Text(
-            text = show.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = JrwiColors.Text,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = Spacings.small, start = 2.dp, end = 2.dp),
-        )
-        Text(
-            text = postCount(show.itemCount),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 2.dp),
-        )
-        Spacer(Modifier.height(Spacings.small))
+        Box(Modifier.fillMaxHeight().width(4.dp).background(colours.accent))
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            modifier = Modifier.fillMaxHeight().weight(1f).padding(horizontal = 18.dp),
+        ) {
+            // Two lines when it doesn't fit, rather than cut short
+            Text(
+                text = show.name,
+                style =
+                    MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Black,
+                        lineHeight = 24.sp,
+                    ),
+                color = JrwiColors.Text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = postCount(show.itemCount),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colours.accent,
+                )
+                relativeDate(show.latest)?.let { age ->
+                    Text(
+                        text = " · newest ${age.replaceFirstChar { it.lowercase() }}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = JrwiColors.Text.copy(alpha = 0.72f),
+                    )
+                }
+            }
+        }
     }
 }
+
+private val BAND_HEIGHT = 112.dp
 
 /** The show's picture cropped to fill, or the JRWI logo whole on its glow. */
 @Composable
@@ -293,7 +347,8 @@ fun JrwiShowPicture(
     modifier: Modifier = Modifier,
     logoPadding: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
-    val picture = show.image ?: show.poster ?: show.banner
+    // From this PC once it has been read, else from the archiver
+    val picture = LocalApp.current.jrwiLook.pictureOf(show)
     if (show.hasLogo) {
         Box(
             modifier =
@@ -308,15 +363,20 @@ fun JrwiShowPicture(
                     )
                 }
         ) {
-            JrwiImage(
-                path = picture,
+            AsyncImage(
+                model = picture,
+                contentDescription = null,
                 contentScale = ContentScale.Fit,
-                background = Color.Transparent,
                 modifier = Modifier.fillMaxSize().padding(logoPadding),
             )
         }
     } else {
-        JrwiImage(path = picture, modifier = modifier)
+        AsyncImage(
+            model = picture,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.background(JrwiColors.Picture),
+        )
     }
 }
 
@@ -486,15 +546,47 @@ fun JrwiShowScreen(showId: String) {
                 return@JrwiPage
             }
             PageName(show.name)
+            LaunchedEffect(show) { app.jrwiLook.follow(listOf(show)) }
             val tab = model.tabs.getOrNull(model.selected)
             val gridState = tab?.let(model::gridState) ?: remember { LazyGridState() }
             val folded by
                 remember(gridState) { derivedStateOf { gridState.firstVisibleItemIndex > 0 } }
+            // The page in the show's colours, or the purple when it has none
+            val colours = app.jrwiLook.coloursOf(showId)
+            val pageSpot = rememberWindowSpot()
+            val gridSpot = rememberWindowSpot()
+            val windowWidth = windowWidthPx()
+            val pattern = app.jrwiLook.pattern
+            if (colours != null) {
+                Box(
+                    Modifier.fillMaxSize().windowSpot(pageSpot).drawBehind {
+                        val heroTop =
+                            if (gridState.firstVisibleItemIndex > 0) null
+                            else
+                                gridSpot.offset.y -
+                                    pageSpot.offset.y -
+                                    gridState.firstVisibleItemScrollOffset
+                        drawShowPage(
+                            colours = colours,
+                            heroTop = heroTop,
+                            heroHeight = HERO_HEIGHT.toPx(),
+                            pattern = pattern,
+                            inWindow = pageSpot.offset,
+                            windowWidth = windowWidth,
+                        )
+                    }
+                )
+            }
             Column(modifier = Modifier.fillMaxSize()) {
                 JrwiBar(
                     title = if (folded) show.name else null,
                     onBack = if (canGoBack) navigator::back else null,
-                    color = if (folded) JrwiColors.Header else Color.Transparent,
+                    color =
+                        when {
+                            !folded -> Color.Transparent
+                            colours != null -> colours.main
+                            else -> JrwiColors.Header
+                        },
                 ) {
                     RefreshButton(onClick = model::refresh)
                     // The page shown, on the archiver's web app
@@ -519,10 +611,11 @@ fun JrwiShowScreen(showId: String) {
                 AnimatedVisibility(visible = folded && model.tabs.size > 1) {
                     JrwiShowTabs(
                         model = model,
-                        modifier = Modifier.fillMaxWidth().background(JrwiColors.Header),
+                        modifier =
+                            Modifier.fillMaxWidth().background(colours?.main ?: JrwiColors.Header),
                     )
                 }
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize().windowSpot(gridSpot)) {
                     val list = tab?.let(model::list)
                     LazyVerticalGrid(
                         state = gridState,
@@ -539,7 +632,7 @@ fun JrwiShowScreen(showId: String) {
                     ) {
                         item(key = "hero", span = { GridItemSpan(maxLineSpan) }) {
                             // From edge to edge, past the grid's own padding
-                            JrwiShowHero(show, Modifier.bleed(PagePadding))
+                            JrwiShowHero(show, colours, Modifier.bleed(PagePadding))
                         }
                         item(key = "tabs", span = { GridItemSpan(maxLineSpan) }) {
                             Row(
@@ -625,10 +718,17 @@ private fun JrwiShowTabs(model: JrwiShowModel, modifier: Modifier = Modifier) {
  * posts it has over it. A show without a picture of its own has the JRWI logo whole on its glow.
  */
 @Composable
-private fun JrwiShowHero(show: JrwiShow, modifier: Modifier = Modifier) {
+private fun JrwiShowHero(show: JrwiShow, colours: ShowColours?, modifier: Modifier = Modifier) {
+    // In a show's colours the page's own fade is behind it, and the picture fades into the colour
+    // the page has at its foot
+    val under = colours?.let { fadeColour(it, 1f / FADE_HEIGHTS) }
     Box(
         contentAlignment = Alignment.BottomStart,
-        modifier = modifier.fillMaxWidth().height(HERO_HEIGHT).background(JrwiColors.Header),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(HERO_HEIGHT)
+                .background(if (colours != null) Color.Transparent else JrwiColors.Header),
     ) {
         JrwiShowPicture(
             show = show,
@@ -642,7 +742,7 @@ private fun JrwiShowHero(show: JrwiShow, modifier: Modifier = Modifier) {
                     Brush.verticalGradient(
                         0f to Color.Transparent,
                         0.42f to Color.Transparent,
-                        1f to JrwiColors.Background.copy(alpha = 0.96f),
+                        1f to (under ?: JrwiColors.Background.copy(alpha = 0.96f)),
                     )
                 )
         )
@@ -678,6 +778,55 @@ private fun JrwiShowHero(show: JrwiShow, modifier: Modifier = Modifier) {
 }
 
 private val HERO_HEIGHT = 320.dp
+
+// How far the accent fades into the page, in the picture's heights
+private const val FADE_HEIGHTS = 1.8f
+
+// An eased curve with no edge where it starts or ends
+private fun smootherstep(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return x * x * x * (x * (x * 6f - 15f) + 10f)
+}
+
+/** The page's colour [t] of the way down the fade: the accent at the top, the main at its end. */
+private fun fadeColour(colours: ShowColours, t: Float): Color =
+    lerp(colours.accent, colours.main, smootherstep(t))
+
+/**
+ * A show's page: its main colour, fading up into its accent behind the picture at the top, over
+ * [FADE_HEIGHTS] of the picture's heights from [heroTop] (null once the picture is scrolled away),
+ * with the site's pattern moved to the colour under it all along.
+ */
+private fun DrawScope.drawShowPage(
+    colours: ShowColours,
+    heroTop: Float?,
+    heroHeight: Float,
+    pattern: ImageBitmap?,
+    inWindow: Offset,
+    windowWidth: Float,
+) {
+    drawRect(colours.main)
+    pattern?.let { drawSitePattern(it, inWindow, windowWidth, colours.main) }
+    val top = heroTop ?: return
+    val end = top + heroHeight * FADE_HEIGHTS
+    if (end <= 0f) return
+    // The accent and its pattern on a layer of their own, kept where the fade has them
+    drawContext.canvas.saveLayer(Rect(0f, 0f, size.width, size.height), Paint())
+    drawRect(colours.accent)
+    pattern?.let { drawSitePattern(it, inWindow, windowWidth, colours.accent) }
+    val stops =
+        (0..16)
+            .map { i ->
+                val t = i / 16f
+                t to Color.Black.copy(alpha = 1f - smootherstep(t))
+            }
+            .toTypedArray()
+    drawRect(
+        brush = Brush.verticalGradient(*stops, startY = top, endY = end),
+        blendMode = BlendMode.DstIn,
+    )
+    drawContext.canvas.restore()
+}
 
 /** The button that saves every episode of the page to this computer, after its pop-up. */
 @Composable

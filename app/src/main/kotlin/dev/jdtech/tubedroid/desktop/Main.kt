@@ -103,6 +103,7 @@ fun main(args: Array<String>) {
     graph.sharedSettings.start(graph.live.coordinatorEvents)
     graph.history.follow(graph.live.coordinatorEvents)
     graph.holdings.start(graph.live.coordinatorEvents)
+    graph.jrwiLook.start(graph.live.coordinatorEvents)
 
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)

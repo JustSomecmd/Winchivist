@@ -13,6 +13,7 @@ import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.coordinator.SharedSettingsSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiDownloader
+import dev.jdtech.tubedroid.desktop.jrwi.JrwiLook
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiRepository
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
@@ -58,6 +59,8 @@ class AppGraph(val settings: AppSettings) {
      * What this PC holds told to the coordinator, and hand-overs and changed transcripts taken in.
      */
     val holdings = Holdings(this)
+    /** The JRWI site's pattern, and the shows' pictures and colours, kept on this PC. */
+    val jrwiLook = JrwiLook(this)
     val audio = AudioPlayer(this)
     val compute = ComputeBox(this)
 

@@ -842,7 +842,12 @@ private fun JrwiFeedCard(entry: JrwiFeedEntry, showName: String?, onClick: () ->
         modifier =
             Modifier.fillMaxWidth()
                 .clip(JrwiShape)
-                .background(JrwiColors.Card)
+                // See-through over the site's pattern, as the site's posts are
+                .background(
+                    if (LocalApp.current.jrwiLook.pattern != null)
+                        JrwiColors.Card.copy(alpha = 0.78f)
+                    else JrwiColors.Card
+                )
                 .border(1.dp, JrwiColors.Line, JrwiShape)
                 .opensTabs(onClick)
                 .clickable(onClick = onClick)

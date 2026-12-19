@@ -20,6 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -64,7 +68,9 @@ import dev.jdtech.tubedroid.desktop.Shell
 import dev.jdtech.tubedroid.desktop.TabStrip
 import dev.jdtech.tubedroid.desktop.Tabs
 import dev.jdtech.tubedroid.desktop.TabsContent
+import dev.jdtech.tubedroid.desktop.jrwi.JrwiColors
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiPictures
+import dev.jdtech.tubedroid.desktop.jrwi.ShowColours
 import dev.jdtech.tubedroid.desktop.jrwi.inspectFiles
 import dev.jdtech.tubedroid.desktop.jrwi.jrwiViewerItems
 import dev.jdtech.tubedroid.desktop.jrwi.showPictures
@@ -245,7 +251,17 @@ private fun render(args: Array<String>) {
         shell.open(Route.TaSettings)
         capture("ta-settings")
         shell.back()
-        // The JRWI archive's pages, from a made-up archiver
+        // The JRWI archive's pages, from a made-up archiver, over a made-up site pattern, with
+        // show colours as their pictures would give them
+        graph.jrwiLook.showForPreview(
+            pattern = madeUpPattern(),
+            colours =
+                mapOf(
+                    "riptide" to ShowColours(Color(0xFF123047), Color(0xFF4FC3F7)),
+                    "prime-defenders" to ShowColours(Color(0xFF3D1420), Color(0xFFFF6B6B)),
+                    "upp" to ShowColours(Color(0xFF2A2A2A), Color(0xFFD0D0D0)),
+                ),
+        )
         shell.select(Section.JRWI_HOME)
         capture("jrwi-home")
         shell.select(Section.JRWI_SHOWS)
@@ -1160,4 +1176,26 @@ private class SampleServer {
             it.toByteArray()
         }
     }
+}
+
+/** A stand-in for the site's dice pattern: faint outlines of dice on its page colour. */
+private fun madeUpPattern(): ImageBitmap {
+    val bitmap = ImageBitmap(600, 600)
+    val canvas = androidx.compose.ui.graphics.Canvas(bitmap)
+    canvas.drawRect(0f, 0f, 600f, 600f, Paint().apply { color = JrwiColors.Background })
+    val line =
+        Paint().apply {
+            color = Color(0xFF1C1F33)
+            style = PaintingStyle.Stroke
+            strokeWidth = 3f
+        }
+    for (row in 0 until 4) {
+        for (column in 0 until 4) {
+            val x = column * 150f + (row % 2) * 75f + 30f
+            val y = row * 150f + 30f
+            canvas.drawRoundRect(x, y, x + 70f, y + 70f, 12f, 12f, line)
+            canvas.drawCircle(androidx.compose.ui.geometry.Offset(x + 35f, y + 35f), 6f, line)
+        }
+    }
+    return bitmap
 }

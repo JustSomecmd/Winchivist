@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
+import dev.jdtech.tubedroid.desktop.LocalApp
 
 /**
  * The JRWI archiver's own colours, from its web app's stylesheet, so the JRWI pages look like the
@@ -178,12 +179,21 @@ fun JrwiSheetTheme(content: @Composable () -> Unit) {
     )
 }
 
-/** A page on the theme's background, with the site's purple glow at the top. */
+/**
+ * A page on the theme's background, with the site's dice pattern while the archiver's web app shows
+ * it, and the site's purple glow at the top. The archiver's own side keeps its own background,
+ * without the pattern.
+ */
 @Composable
 fun JrwiPage(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val background = MaterialTheme.colorScheme.background
+    val pattern = LocalApp.current.jrwiLook.pattern.takeIf { background == JrwiColors.Background }
+    val spot = rememberWindowSpot()
+    val width = windowWidthPx()
     Box(
         modifier =
-            modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).drawBehind {
+            modifier.fillMaxSize().background(background).windowSpot(spot).drawBehind {
+                pattern?.let { drawSitePattern(it, spot.offset, width) }
                 drawGlow()
             }
     ) {
