@@ -548,6 +548,8 @@ fun DetailHeader(
     details: @Composable ColumnScope.() -> Unit = {},
     /** Under the title and its details, such as which other devices have it downloaded. */
     underTitle: @Composable ColumnScope.() -> Unit = {},
+    /** How heavy the title is: bold on a TubeArchivist video's page, as on the phone. */
+    titleWeight: FontWeight? = null,
 ) {
     val background = MaterialTheme.colorScheme.background
     Box(modifier = modifier.fillMaxWidth()) {
@@ -575,6 +577,7 @@ fun DetailHeader(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.displaySmall,
+                    fontWeight = titleWeight,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )

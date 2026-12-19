@@ -423,6 +423,7 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                 // The thumbnail is only a picture: Play is the button under the title
                 poster = { VideoThumbnail(video = video, modifier = Modifier.fillMaxWidth()) },
                 posterWidth = 440.dp,
+                titleWeight = FontWeight.Bold,
                 underTitle = {
                     video.channel?.let { channel ->
                         VideoChannel(channel) { navigator.open(Route.Channel(channel.id)) }
