@@ -99,6 +99,8 @@ fun MediaCard(
     onPlay: (() -> Unit)? = null,
     actions: List<ItemAction> = emptyList(),
     imageShape: androidx.compose.ui.graphics.Shape = CardShape,
+    /** A third line, under [subtitle]. */
+    detail: String? = null,
     image: @Composable BoxScope.() -> Unit,
 ) {
     val hover = remember { MutableInteractionSource() }
@@ -176,6 +178,17 @@ fun MediaCard(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

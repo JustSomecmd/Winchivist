@@ -476,8 +476,12 @@ fun HomeScreen() {
 }
 
 /** TubeArchivist's numbers: what's archived, how much was watched, downloads and channels. */
-class StatsPageModel(private val api: TaApi, scope: CoroutineScope) {
-    val stats = StatsModel(api, scope)
+class StatsPageModel(
+    private val api: TaApi,
+    scope: CoroutineScope,
+    coordinator: Coordinator? = null,
+) {
+    val stats = StatsModel(api, scope, coordinator)
     var version by mutableStateOf<String?>(null)
         private set
 
@@ -497,7 +501,8 @@ class StatsPageModel(private val api: TaApi, scope: CoroutineScope) {
 fun StatsScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
-    val model = rememberPageModel("stats") { scope -> StatsPageModel(app.api, scope) }
+    val model =
+        rememberPageModel("stats") { scope -> StatsPageModel(app.api, scope, app.coordinator) }
     LaunchedEffect(Unit) { model.stats.onShown() }
     ServerSideTheme(onServer = true) {
         Surface(color = MaterialTheme.colorScheme.background) {

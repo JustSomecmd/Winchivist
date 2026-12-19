@@ -279,13 +279,20 @@ fun videoSubtitle(video: TaVideo, showChannel: Boolean): String {
 
 /** A channel as a square card with its picture, its name and how many subscribe to it. */
 @Composable
-fun ChannelItem(channel: TaChannel, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ChannelItem(
+    channel: TaChannel,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Under the subscribers, such as its newest download's age and its size on the server. */
+    detail: String? = null,
+) {
     MediaCard(
         title = channel.name,
         subtitle = channel.subs?.let { "${formatCount(it)} subscribers" },
         onClick = onClick,
         aspectRatio = 1f,
         modifier = modifier,
+        detail = detail,
     ) {
         TaImage(path = channel.thumbUrl, modifier = Modifier.fillMaxSize())
     }

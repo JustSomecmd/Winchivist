@@ -649,7 +649,7 @@ private fun JrwiUpNextBillboard(
         modifier = modifier,
         picture = {
             if (item.thumbnail != null) {
-                JrwiImage(path = item.thumbnail, modifier = Modifier.fillMaxSize())
+                JrwiItemPicture(item = item, modifier = Modifier.fillMaxSize())
             }
         },
         byline = {

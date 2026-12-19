@@ -1,6 +1,9 @@
 package dev.jdtech.tubedroid.desktop.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -65,6 +68,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -427,12 +431,7 @@ internal fun MiniOsd(session: PlayerSession, actions: PlayerActions) {
                             onClick = session::seekBack,
                             size = 40.dp,
                         )
-                        OsdButton(
-                            icon = if (session.paused) "ic_play" else "ic_pause",
-                            label = if (session.paused) "Play" else "Pause",
-                            onClick = session::togglePause,
-                            size = 52.dp,
-                        )
+                        PlayPauseButton(session, size = 46.dp)
                         OsdButton(
                             icon = "ic_fast_forward",
                             label = "${settings.seekForwardSeconds} seconds forward",
@@ -482,12 +481,7 @@ internal fun MiniBar(session: PlayerSession, actions: PlayerActions) {
                 onClick = session::seekBack,
                 size = 36.dp,
             )
-            OsdButton(
-                icon = if (session.paused) "ic_play" else "ic_pause",
-                label = if (session.paused) "Play" else "Pause",
-                onClick = session::togglePause,
-                size = 36.dp,
-            )
+            PlayPauseButton(session, size = 36.dp)
             OsdButton(
                 icon = "ic_fast_forward",
                 label = "${settings.seekForwardSeconds} seconds forward",
@@ -670,12 +664,7 @@ private fun OsdBottomRows(
                     label = "${settings.seekBackSeconds} seconds back",
                     onClick = session::seekBack,
                 )
-                OsdButton(
-                    icon = if (session.paused) "ic_play" else "ic_pause",
-                    label = if (session.paused) "Play" else "Pause",
-                    onClick = session::togglePause,
-                    size = 56.dp,
-                )
+                PlayPauseButton(session, size = 50.dp)
                 OsdButton(
                     icon = "ic_fast_forward",
                     label = "${settings.seekForwardSeconds} seconds forward",
@@ -812,6 +801,10 @@ internal fun WhereToNextCard(session: PlayerSession, accent: Color, modifier: Mo
                         listOfNotNull(
                                 if (choice.afterRolled) "Next Just Rolled With It"
                                 else "Just Rolled With It",
+                                // Its version, said when it plays in the other player
+                                (if (session.audio) "Video" else "Audio").takeIf {
+                                    rolled.elsewhere
+                                },
                                 "Watched".takeIf { choice.rolledWatched },
                                 seconds?.let { "in $it" }?.takeIf { rolledFirst },
                             )
@@ -1236,6 +1229,48 @@ internal fun OsdButton(
                 modifier = Modifier.size(size * 0.5f),
             )
         }
+    }
+}
+
+/**
+ * Play and pause as a see-through circle that pops on each change: it shrinks to 82% and springs
+ * back over 260 ms, as on the phone.
+ */
+@Composable
+internal fun PlayPauseButton(session: PlayerSession, size: Dp) {
+    val scale = remember { Animatable(1f) }
+    var seen by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(session.paused) {
+        if (seen != null && seen != session.paused) {
+            scale.animateTo(
+                1f,
+                keyframes {
+                    durationMillis = 260
+                    0.82f at 80 using FastOutSlowInEasing
+                    1.04f at 190 using FastOutSlowInEasing
+                },
+            )
+        }
+        seen = session.paused
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            Modifier.graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
+                .size(size)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.16f))
+                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+    ) {
+        OsdButton(
+            icon = if (session.paused) "ic_play" else "ic_pause",
+            label = if (session.paused) "Play" else "Pause",
+            onClick = session::togglePause,
+            size = size,
+        )
     }
 }
 

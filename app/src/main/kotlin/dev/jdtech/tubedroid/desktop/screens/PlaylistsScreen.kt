@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
+import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
@@ -27,6 +29,7 @@ import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.GridScrollbar
 import dev.jdtech.tubedroid.desktop.ui.ListFooter
 import dev.jdtech.tubedroid.desktop.ui.LoadMoreEffect
+import dev.jdtech.tubedroid.desktop.ui.OrderMenu
 import dev.jdtech.tubedroid.desktop.ui.PageBar
 import dev.jdtech.tubedroid.desktop.ui.PagePadding
 import dev.jdtech.tubedroid.desktop.ui.PagedList
@@ -34,6 +37,7 @@ import dev.jdtech.tubedroid.desktop.ui.PlaylistCard
 import dev.jdtech.tubedroid.desktop.ui.RoundIconButton
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.errorText
+import dev.jdtech.tubedroid.desktop.ui.formatNumber
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -45,13 +49,48 @@ enum class PlaylistsTab(val label: String, val type: String?) {
     YOUTUBE("From YouTube", "regular"),
 }
 
+/**
+ * How the playlists are ordered: as TubeArchivist lists them, by name, or subscribed ones first.
+ */
+enum class PlaylistOrder(val label: String, val key: String) {
+    LISTED("As TubeArchivist lists them", "listed"),
+    NAME("Name", "name"),
+    SUBSCRIBED("Subscribed first", "subscribed");
+
+    companion object {
+        fun of(key: String?): PlaylistOrder = entries.firstOrNull { it.key == key } ?: LISTED
+    }
+}
+
 class PlaylistsModel(
     private val api: TaApi,
     private val scope: CoroutineScope,
     /** The media coordinator, told when Watch Later is made (contract v0.7). */
     private val coordinator: Coordinator? = null,
+    private val settings: AppSettings? = null,
 ) {
     var tab by mutableStateOf(PlaylistsTab.ALL)
+    var order by mutableStateOf(PlaylistOrder.of(settings?.playlistOrder))
+        private set
+
+    fun orderBy(next: PlaylistOrder) {
+        order = next
+        settings?.playlistOrder = next.key
+        grids.values.forEach { scope.launch { it.scrollToItem(0) } }
+    }
+
+    /** The tab's playlists in [order]; in another than TubeArchivist's, all of them are read. */
+    fun ordered(list: PagedList<TaPlaylist>): List<TaPlaylist> {
+        val byName = compareBy<TaPlaylist, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+        return when (order) {
+            PlaylistOrder.LISTED -> list.items
+            PlaylistOrder.NAME -> list.items.sortedWith(byName)
+            PlaylistOrder.SUBSCRIBED ->
+                list.items.sortedWith(
+                    compareByDescending<TaPlaylist> { it.subscribed }.then(byName)
+                )
+        }
+    }
 
     val lists =
         PlaylistsTab.entries.associateWith { tab ->
@@ -98,7 +137,9 @@ fun PlaylistsScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model =
-        rememberPageModel("playlists") { scope -> PlaylistsModel(app.api, scope, app.coordinator) }
+        rememberPageModel("playlists") { scope ->
+            PlaylistsModel(app.api, scope, app.coordinator, app.settings)
+        }
     var dialog by remember { mutableStateOf<PlaylistsDialog?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -109,6 +150,17 @@ fun PlaylistsScreen() {
             selectedTab = model.tab.ordinal,
             onTabSelected = { model.tab = PlaylistsTab.entries[it] },
         ) {
+            val shown = model.lists.getValue(model.tab)
+            OrderMenu(
+                options = PlaylistOrder.entries,
+                selected = model.order,
+                label = { it.label },
+                onSelect = model::orderBy,
+                count =
+                    shown.total?.let {
+                        "${formatNumber(it.toLong())} ${if (it == 1) "playlist" else "playlists"}"
+                    },
+            )
             RoundIconButton(
                 icon = "ic_plus",
                 label = "New playlist",
@@ -124,6 +176,12 @@ fun PlaylistsScreen() {
         val list = model.lists.getValue(model.tab)
         val state = model.grids.getValue(model.tab)
         LoadMoreEffect(state) { list.loadMore() }
+        // Ordered here, so every playlist is read first
+        LaunchedEffect(list, model.order, list.items.size, list.loading) {
+            if (model.order != PlaylistOrder.LISTED && !list.endReached && !list.loading) {
+                if (list.error == null) list.loadMore()
+            }
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = state,
@@ -138,7 +196,7 @@ fun PlaylistsScreen() {
                 horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
                 verticalArrangement = Arrangement.spacedBy(Spacings.small),
             ) {
-                items(list.items, key = { it.id }) { playlist ->
+                items(model.ordered(list), key = { it.id }) { playlist ->
                     PlaylistCard(
                         playlist = playlist,
                         onClick = { navigator.open(Route.Playlist(playlist.id)) },

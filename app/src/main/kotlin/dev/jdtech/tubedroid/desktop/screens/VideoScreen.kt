@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,13 +63,13 @@ import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
+import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.AlsoDownloadedOn
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.ColumnScrollbar
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
-import dev.jdtech.tubedroid.desktop.ui.DetailButton
 import dev.jdtech.tubedroid.desktop.ui.DetailHeader
 import dev.jdtech.tubedroid.desktop.ui.DetailMoreButton
 import dev.jdtech.tubedroid.desktop.ui.InfoRow
@@ -84,6 +86,7 @@ import dev.jdtech.tubedroid.desktop.ui.ServerSideTheme
 import dev.jdtech.tubedroid.desktop.ui.Spacings
 import dev.jdtech.tubedroid.desktop.ui.TaAvatar
 import dev.jdtech.tubedroid.desktop.ui.TaImage
+import dev.jdtech.tubedroid.desktop.ui.Tooltip
 import dev.jdtech.tubedroid.desktop.ui.VideoCard
 import dev.jdtech.tubedroid.desktop.ui.VideoThumbnail
 import dev.jdtech.tubedroid.desktop.ui.anyDate
@@ -95,6 +98,7 @@ import dev.jdtech.tubedroid.desktop.ui.fullDate
 import dev.jdtech.tubedroid.desktop.ui.openInBrowser
 import dev.jdtech.tubedroid.desktop.ui.rememberLinkedText
 import java.io.IOException
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -108,9 +112,59 @@ class VideoModel(
     private val sync: ProgressSync? = null,
     /** The media coordinator, told when Watch Later changes (contract v0.7). */
     private val coordinator: Coordinator? = null,
+    /** Jellyfin, whose favourite on the video's copy there is the page's "liked". */
+    private val jellyfin: JellyfinClient? = null,
 ) {
     var video by mutableStateOf<TaVideo?>(null)
         private set
+
+    /** Whether the video's copy in Jellyfin is a favourite; null while there's none to mark. */
+    var liked by mutableStateOf<Boolean?>(null)
+        private set
+
+    private var copy: UUID? = null
+
+    /** Finds the video's copy in Jellyfin and whether it's a favourite there. */
+    fun loadLiked() {
+        val client = jellyfin?.takeIf { it.isSignedIn } ?: return
+        val video = video ?: return
+        scope.launch {
+            try {
+                val id =
+                    copy
+                        ?: client.taEpisodeId(
+                            videoId = video.youtubeId,
+                            title = video.title,
+                            channelId = video.channel?.id,
+                            channelName = video.channel?.name,
+                        )
+                        ?: return@launch
+                copy = id
+                liked = client.item(id).userData?.isFavorite == true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Without Jellyfin there's nothing to mark
+            }
+        }
+    }
+
+    fun setLiked(like: Boolean, onMessage: (String) -> Unit) {
+        val client = jellyfin ?: return
+        val id = copy ?: return
+        val before = liked
+        liked = like
+        scope.launch {
+            try {
+                client.setFavorite(id, like)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                liked = before
+                onMessage(errorText(e))
+            }
+        }
+    }
 
     /** TubeArchivist can't be reached, and the page is as it was kept with the download. */
     var fromThisPc by mutableStateOf(false)
@@ -153,6 +207,7 @@ class VideoModel(
                 var kept = false
                 video = pages.video(videoId) { kept = true }
                 fromThisPc = kept
+                if (!kept) loadLiked()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -189,7 +244,14 @@ class VideoModel(
                     pages.holdWatched(videoId, watched)
                 }
                 var kept = false
-                video = pages.video(videoId) { kept = true }
+                val read = pages.video(videoId) { kept = true }
+                // Unwatched starts again from the start, so the page says Play at once
+                video =
+                    if (watched) read
+                    else
+                        read?.let {
+                            it.copy(player = it.player?.copy(position = 0.0, progress = 0.0))
+                        }
                 fromThisPc = kept
             } catch (e: CancellationException) {
                 throw e
@@ -269,7 +331,15 @@ fun VideoScreen(videoId: String, playlistId: String?) {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("video") { scope ->
-            VideoModel(app.api, app.pages, scope, videoId, app.progress, app.coordinator)
+            VideoModel(
+                app.api,
+                app.pages,
+                scope,
+                videoId,
+                app.progress,
+                app.coordinator,
+                app.jellyfin,
+            )
         }
     val canGoBack = LocalCanGoBack.current
     PageName(model.video?.title)
@@ -350,41 +420,44 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                 backdrop = {
                     TaImage(path = video.thumbUrl, modifier = Modifier.fillMaxSize().blur(16.dp))
                 },
-                poster = {
-                    Box(modifier = Modifier.clickable { onPlay(false) }) {
-                        VideoThumbnail(video = video, modifier = Modifier.fillMaxWidth())
-                    }
-                },
+                // The thumbnail is only a picture: Play is the button under the title
+                poster = { VideoThumbnail(video = video, modifier = Modifier.fillMaxWidth()) },
                 posterWidth = 440.dp,
                 underTitle = {
+                    video.channel?.let { channel ->
+                        VideoChannel(channel) { navigator.open(Route.Channel(channel.id)) }
+                    }
                     AlsoDownloadedOn(
                         youtubeId = video.youtubeId,
                         modifier = Modifier.padding(top = Spacings.small),
                     )
                 },
                 buttons = {
-                    DetailButton(
+                    WideButton(
                         icon = "ic_play",
-                        label = position?.let { "Resume from ${formatDuration(it)}" } ?: "Play",
+                        label = position?.let { minutesLeft(video, it) } ?: "Play",
                         onClick = { onPlay(false) },
                         main = true,
                     )
-                    if (position != null) {
-                        DetailButton(
-                            icon = "ic_rotate_ccw",
-                            label = "Play from the start",
-                            onClick = { onPlay(true) },
-                        )
-                    }
-                    DetailButton(
+                    SquareButton(
                         icon = "ic_check",
                         label = if (watched) "Mark as unwatched" else "Mark as watched",
-                        onClick = { model.setWatched(!watched, navigator::message) },
                         on = watched,
+                        onClick = { model.setWatched(!watched, navigator::message) },
                     )
-                    DetailButton(
+                    model.liked?.let { liked ->
+                        SquareButton(
+                            icon = if (liked) "ic_heart_filled" else "ic_heart",
+                            label =
+                                if (liked) "Liked: take it off Jellyfin's favourites"
+                                else "Like: a favourite in Jellyfin",
+                            on = liked,
+                            onClick = { model.setLiked(!liked, navigator::message) },
+                        )
+                    }
+                    WideButton(
                         icon = "ic_list_plus",
-                        label = "Save to playlist",
+                        label = "Add to list",
                         onClick = {
                             model.loadCustomPlaylists()
                             saveDialog = true
@@ -401,6 +474,18 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                     DetailMoreButton(
                         actions =
                             listOfNotNull(
+                                ItemAction("Play from the start") { onPlay(true) }
+                                    .takeIf { position != null },
+                                download
+                                    ?.takeIf { it.state == LocalDownload.State.DONE }
+                                    ?.let {
+                                        ItemAction("Show in folder") {
+                                            runCatching {
+                                                java.awt.Desktop.getDesktop()
+                                                    .open(it.file.parentFile)
+                                            }
+                                        }
+                                    },
                                 video.channel?.let { channel ->
                                     ItemAction("Go to ${channel.name}") {
                                         navigator.open(Route.Channel(channel.id))
@@ -416,9 +501,6 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                     )
                 },
                 details = {
-                    video.channel?.let { channel ->
-                        VideoChannel(channel) { navigator.open(Route.Channel(channel.id)) }
-                    }
                     if (download != null) DownloadProgress(download)
                     video.description
                         ?.takeIf { it.isNotBlank() }
@@ -484,51 +566,108 @@ private fun DownloadButton(
     when (download?.state) {
         LocalDownload.State.QUEUED,
         LocalDownload.State.RUNNING -> {
-            DetailButton(
+            WideButton(
                 icon = "ic_pause",
-                label = "Pause the download",
+                label =
+                    download.progress?.let { "Downloading ${(it * 100).toInt()}%" }
+                        ?: "Waiting to download",
                 onClick = onPause,
-                on = true,
             )
-            DetailButton(icon = "ic_x", label = "Cancel the download", onClick = onCancel)
+            SquareButton(icon = "ic_x", label = "Cancel the download", onClick = onCancel)
         }
         LocalDownload.State.PAUSED,
         LocalDownload.State.FAILED -> {
-            DetailButton(
+            WideButton(
                 icon = "ic_download",
-                label = "Go on with the download",
+                label = if (download.state == LocalDownload.State.FAILED) "Try again" else "Go on",
                 onClick = if (download.kept != null) onResume else onDownload,
             )
             if (download.kept != null) {
-                DetailButton(icon = "ic_x", label = "Cancel the download", onClick = onCancel)
+                SquareButton(icon = "ic_x", label = "Cancel the download", onClick = onCancel)
             }
         }
-        LocalDownload.State.DONE -> {
-            DetailButton(
-                icon = "ic_download",
-                label = "On this PC: show in folder",
-                onClick = {
-                    runCatching { java.awt.Desktop.getDesktop().open(download.file.parentFile) }
-                },
-                on = true,
-            )
+        LocalDownload.State.DONE ->
             if (download.kept != null) {
-                DetailButton(
-                    icon = "ic_trash",
-                    label = "Remove from this PC",
-                    onClick = onCancel,
-                )
+                WideButton(icon = "ic_trash", label = "Delete", onClick = onCancel)
             }
-        }
         else ->
-            DetailButton(
+            WideButton(
                 icon = "ic_download",
-                label = "Download to this PC",
+                label = "Download",
                 onClick = onDownload,
                 enabled = canDownload,
             )
     }
 }
+
+/** "23 mins left" in a video that was started. */
+private fun minutesLeft(video: TaVideo, position: Double): String {
+    val length = video.player?.duration?.takeIf { it > 0 } ?: return "Resume"
+    val minutes = ((length - position) / 60).toInt().coerceAtLeast(1)
+    return "$minutes ${if (minutes == 1) "min" else "mins"} left"
+}
+
+/** A wide button with its icon and label, the main one filled in the accent. */
+@Composable
+private fun WideButton(
+    icon: String,
+    label: String,
+    onClick: () -> Unit,
+    main: Boolean = false,
+    enabled: Boolean = true,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color =
+            if (main) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+        contentColor =
+            if (main) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f),
+        modifier = Modifier.height(48.dp).widthIn(min = if (main) 180.dp else 140.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.padding(horizontal = 18.dp),
+        ) {
+            AppIcon(name = icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (main) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** A square button for a mark, red while it's on: watched, liked. */
+@Composable
+private fun SquareButton(icon: String, label: String, onClick: () -> Unit, on: Boolean = false) {
+    Tooltip(label) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+            modifier = Modifier.size(48.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                AppIcon(
+                    name = icon,
+                    contentDescription = label,
+                    tint = if (on) MarkRed else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+    }
+}
+
+// The red of a mark that's on, as on the phone
+private val MarkRed = Color(0xFFE5484D)
 
 @Composable
 fun DownloadProgress(download: LocalDownload) {

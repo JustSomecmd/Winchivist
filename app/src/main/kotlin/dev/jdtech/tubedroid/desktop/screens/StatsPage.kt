@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaBiggestChannel
 import dev.jdtech.jellyfin.tubearchivist.TaBiggestOrder
@@ -55,6 +56,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaVideoTotals
 import dev.jdtech.jellyfin.tubearchivist.TaWatchStats
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.BlockPage
 import dev.jdtech.tubedroid.desktop.ui.Spacings
@@ -91,7 +93,12 @@ data class TaServerStats(
 )
 
 /** Loads the server's stats, all at once, each part on its own. */
-class StatsModel(private val api: TaApi, private val scope: CoroutineScope) {
+class StatsModel(
+    private val api: TaApi,
+    private val scope: CoroutineScope,
+    /** The media coordinator, whose list of every channel's size gives the biggest at once. */
+    private val coordinator: Coordinator? = null,
+) {
     var stats by mutableStateOf(TaServerStats())
         private set
 
@@ -102,6 +109,38 @@ class StatsModel(private val api: TaApi, private val scope: CoroutineScope) {
         if (stats.loading) return
         if (System.currentTimeMillis() - lastLoad < 60_000L && stats.error == null) return
         refresh()
+    }
+
+    /**
+     * The ten biggest channels in each order, from the coordinator's list of every channel's size
+     * (contract v0.10). Null without the coordinator, the feature, its first count, or an answer.
+     */
+    private suspend fun biggestFromCoordinator(): Map<TaBiggestOrder, List<TaBiggestChannel>>? {
+        val coordinator = coordinator ?: return null
+        return try {
+            if (!coordinator.has(CoordinatorFeature.CHANNEL_SIZES)) return null
+            val read = coordinator.api.getChannelSizes(sort = "size", order = "desc")
+            if (read.indexed == null) return null
+            val channels =
+                read.channels
+                    .filter { it.videos > 0 }
+                    .map {
+                        TaBiggestChannel(
+                            id = it.channelId,
+                            name = it.name ?: it.channel?.name.orEmpty(),
+                            count = it.videos.toLong(),
+                            duration = it.duration.toLong(),
+                            mediaSize = it.mediaSize,
+                        )
+                    }
+            TaBiggestOrder.entries.associateWith { order ->
+                channels.sortedByDescending { it.value(order) }.take(BIGGEST)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun refresh() {
@@ -115,9 +154,16 @@ class StatsModel(private val api: TaApi, private val scope: CoroutineScope) {
                 val playlists = async { part { api.getPlaylistStats() } }
                 val downloads = async { part { api.getDownloadStats() } }
                 val history = async { part { api.getDownloadHistory() } }
+                // From the coordinator in one request for all three orders, else three to
+                // TubeArchivist
+                val fromCoordinator = biggestFromCoordinator()
                 val biggest =
                     TaBiggestOrder.entries.map { order ->
-                        async { order to part { api.getBiggestChannels(order) } }
+                        async {
+                            order to
+                                (fromCoordinator?.get(order)?.let { Result.success(it) }
+                                    ?: part { api.getBiggestChannels(order) })
+                        }
                     }
                 val metric = async { api.usesMetricSizes() }
                 val parts =
@@ -631,6 +677,9 @@ private fun TaBiggestOrder.label(): String =
         TaBiggestOrder.DURATION -> "Playing time"
         TaBiggestOrder.SIZE -> "Storage"
     }
+
+// How many the biggest channels list
+private const val BIGGEST = 10
 
 private fun TaBiggestChannel.value(order: TaBiggestOrder): Long =
     when (order) {

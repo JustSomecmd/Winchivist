@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.jrwi.JrwiComment
 import dev.jdtech.jellyfin.jrwi.JrwiItem
+import dev.jdtech.jellyfin.jrwi.JrwiPage
 import dev.jdtech.jellyfin.jrwi.JrwiPostFile
 import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.tubedroid.desktop.AppGraph
@@ -100,11 +101,36 @@ class JrwiPostContent(
     var error by mutableStateOf<String?>(null)
         private set
 
+    /**
+     * The comments most liked first, as on the phone: the archive pages them newest first and takes
+     * no order, so all are read (up to [COMMENT_PAGES] pages) and ordered here, ties in the
+     * archive's order, the replies in theirs.
+     */
     val comments =
         JrwiPagedList<JrwiComment>(scope, key = { it.id }) { page ->
-            if (postId == null) pages.itemComments(item.id, page)
-            else pages.postComments(postId, page)
+            if (page > 1) return@JrwiPagedList JrwiPage(page = page, pageSize = 1, total = 0)
+            val read = mutableListOf<JrwiComment>()
+            var next = 1
+            while (next <= COMMENT_PAGES) {
+                val one =
+                    if (postId == null) pages.itemComments(item.id, next)
+                    else pages.postComments(postId, next)
+                read += one.items
+                if (!one.hasMore || one.items.isEmpty()) break
+                next++
+            }
+            val ordered = read.distinctBy { it.id }.sortedByDescending { it.likeCount ?: 0 }
+            JrwiPage(
+                items = ordered,
+                page = 1,
+                pageSize = ordered.size.coerceAtLeast(1),
+                total = ordered.size,
+            )
         }
+
+    /** How many comments the post has, replies counted, as the archive says. */
+    val commentCount: Int?
+        get() = if (postId == null) item.commentCount else post?.commentCount
 
     init {
         comments.loadMore()
@@ -129,6 +155,9 @@ class JrwiPostContent(
         }
     }
 }
+
+// How many pages of comments are read at most, to order them by likes
+private const val COMMENT_PAGES = 30
 
 /** One post of the archive: its versions, where each was left, and what the picked one shows. */
 class JrwiItemModel(
@@ -472,7 +501,9 @@ private fun JrwiItemList(model: JrwiItemModel, item: JrwiItem, content: JrwiPost
                 )
         }
         item(key = "comments-title") {
-            PostColumn { JrwiSectionTitle("Comments" + (comments.total?.let { " ($it)" } ?: "")) }
+            // Replies counted too, as the post says, once the comments have been read
+            val count = (content.commentCount ?: comments.total)?.takeIf { comments.total != null }
+            PostColumn { JrwiSectionTitle("Comments" + (count?.let { " ($it)" } ?: "")) }
         }
         items(flatComments, key = { "comment:" + it.comment.id }, contentType = { "comment" }) {
             flat ->

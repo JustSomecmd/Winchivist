@@ -30,8 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +53,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiBadge
 import dev.jdtech.jellyfin.jrwi.JrwiComment
 import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiPostFile
+import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageName
@@ -59,6 +63,7 @@ import dev.jdtech.tubedroid.desktop.ui.HEADER_HEIGHT
 import dev.jdtech.tubedroid.desktop.ui.LocalOwnWindowBar
 import dev.jdtech.tubedroid.desktop.ui.RoundIconButton
 import dev.jdtech.tubedroid.desktop.ui.Spacings
+import dev.jdtech.tubedroid.desktop.ui.TaImage
 import dev.jdtech.tubedroid.desktop.ui.Tooltip
 import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import dev.jdtech.tubedroid.desktop.ui.formatSize
@@ -70,6 +75,9 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // The pieces the JRWI pages are made of, in the archiver's look: its pictures, the labels on them,
 // cards, tags and pills, comments as the site shows them, and the pages' header
@@ -287,6 +295,59 @@ fun BoxScope.JrwiPlayedBar(fraction: Float) {
 }
 
 /**
+ * An item's picture: TubeArchivist's full-size one for an episode whose video is its YouTube upload
+ * and that TubeArchivist has (with its size, or handed over), else the archive's card-sized one,
+ * which shows meanwhile and without TubeArchivist. Asked of TubeArchivist once per video a run.
+ */
+@Composable
+fun JrwiItemPicture(
+    item: JrwiItem,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val app = LocalApp.current
+    val youtubeId =
+        item.video
+            ?.takeIf { it.isYoutube && (it.size != null || it.handedOver != null) }
+            ?.youtubeId
+            ?.takeIf { app.api.isConfigured }
+    // Held per video, so a card shown for another episode doesn't keep this one's picture
+    var taPath by remember(youtubeId) { mutableStateOf(youtubeId?.let { TaThumbnails.known[it] }) }
+    LaunchedEffect(youtubeId) {
+        if (youtubeId != null && taPath == null) taPath = TaThumbnails.find(app.api, youtubeId)
+    }
+    val path = taPath
+    if (path != null) {
+        TaImage(path = path, contentScale = contentScale, modifier = modifier)
+    } else {
+        JrwiImage(path = item.thumbnail, contentScale = contentScale, modifier = modifier)
+    }
+}
+
+/** TubeArchivist's pictures of YouTube uploads the archive links to, found once a run. */
+private object TaThumbnails {
+    val known = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    suspend fun find(api: TaApi, youtubeId: String): String? {
+        known[youtubeId]?.let {
+            return it
+        }
+        if (youtubeId in missing) return null
+        return try {
+            withContext(Dispatchers.IO) { api.getVideo(youtubeId).thumbUrl }
+                ?.also { known[youtubeId] = it }
+                .also { if (it == null) missing += youtubeId }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            missing += youtubeId
+            null
+        }
+    }
+}
+
+/**
  * An item's picture with its length and whether it has a video, audio or both. With [marks], a
  * check when it was watched and a bar when it was partly played. [contentScale] crops the picture
  * to fill its 16:9 box, or fits it whole inside. [overlay] draws more on the picture.
@@ -302,8 +363,8 @@ fun JrwiThumbnail(
     val repository = LocalApp.current.jrwi
     Box(modifier = modifier.aspectRatio(16f / 9f).clip(JrwiShape)) {
         if (item.thumbnail != null) {
-            JrwiImage(
-                path = item.thumbnail,
+            JrwiItemPicture(
+                item = item,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),
             )

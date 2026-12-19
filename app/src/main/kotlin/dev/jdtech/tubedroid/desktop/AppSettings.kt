@@ -45,6 +45,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
      */
     var jrwiNextAs: String by stored<String>("jrwi_next_as", NEXT_AS_VIDEO)
 
+    /** How the Channels page orders its channels: a [ChannelOrder]'s key. */
+    var channelOrder: String? by stored<String?>("channel_order", null)
+
+    /** How the Playlists page orders its playlists: a [PlaylistOrder]'s key. */
+    var playlistOrder: String? by stored<String?>("playlist_order", null)
+
     /**
      * Whether the player's controls float over the video, as on Jellyfin, rather than sit above and
      * below it.
