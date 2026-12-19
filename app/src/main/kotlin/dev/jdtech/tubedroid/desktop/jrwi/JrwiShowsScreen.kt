@@ -577,44 +577,8 @@ fun JrwiShowScreen(showId: String) {
                     }
                 )
             }
-            Column(modifier = Modifier.fillMaxSize()) {
-                JrwiBar(
-                    title = if (folded) show.name else null,
-                    onBack = if (canGoBack) navigator::back else null,
-                    color =
-                        when {
-                            !folded -> Color.Transparent
-                            colours != null -> colours.main
-                            else -> JrwiColors.Header
-                        },
-                ) {
-                    RefreshButton(onClick = model::refresh)
-                    // The page shown, on the archiver's web app
-                    RoundIconButton(
-                        icon = "ic_external_link",
-                        label = "Open in the archiver",
-                        onClick = {
-                            val query =
-                                listOfNotNull(
-                                        tab?.let { "tab=${it.tab}" },
-                                        tab?.season?.let { "season=$it" },
-                                    )
-                                    .joinToString("&")
-                            openUrl(
-                                app.jrwi.api.fileUrl(
-                                    "/shows/$showId" + if (query.isEmpty()) "" else "?$query"
-                                )
-                            )
-                        },
-                    )
-                }
-                AnimatedVisibility(visible = folded && model.tabs.size > 1) {
-                    JrwiShowTabs(
-                        model = model,
-                        modifier =
-                            Modifier.fillMaxWidth().background(colours?.main ?: JrwiColors.Header),
-                    )
-                }
+            // The bar and the folded tabs over the page, so the picture reaches the top
+            Box(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.fillMaxSize().windowSpot(gridSpot)) {
                     val list = tab?.let(model::list)
                     LazyVerticalGrid(
@@ -675,6 +639,46 @@ fun JrwiShowScreen(showId: String) {
                     }
                     if (list != null) LoadMoreEffect(gridState, list::loadMore)
                     GridScrollbar(gridState)
+                }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    JrwiBar(
+                        title = if (folded) show.name else null,
+                        onBack = if (canGoBack) navigator::back else null,
+                        color =
+                            when {
+                                !folded -> Color.Transparent
+                                colours != null -> colours.main
+                                else -> JrwiColors.Header
+                            },
+                    ) {
+                        RefreshButton(onClick = model::refresh)
+                        // The page shown, on the archiver's web app
+                        RoundIconButton(
+                            icon = "ic_external_link",
+                            label = "Open in the archiver",
+                            onClick = {
+                                val query =
+                                    listOfNotNull(
+                                            tab?.let { "tab=${it.tab}" },
+                                            tab?.season?.let { "season=$it" },
+                                        )
+                                        .joinToString("&")
+                                openUrl(
+                                    app.jrwi.api.fileUrl(
+                                        "/shows/$showId" + if (query.isEmpty()) "" else "?$query"
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    AnimatedVisibility(visible = folded && model.tabs.size > 1) {
+                        JrwiShowTabs(
+                            model = model,
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .background(colours?.main ?: JrwiColors.Header),
+                        )
+                    }
                 }
             }
             val offer = model.downloadOffer
