@@ -298,7 +298,8 @@ class JrwiLook(private val app: AppGraph) {
 
         private fun decode(bytes: ByteArray): ImageBitmap? = runCatching {
             Image.makeFromEncoded(bytes).toComposeImageBitmap()
-        }.getOrNull()
+        }
+            .getOrNull()
 
         private fun hexColour(hex: String): Color? {
             val digits = hex.removePrefix("#")

@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PaintingStyle
@@ -257,9 +256,10 @@ private fun render(args: Array<String>) {
             pattern = madeUpPattern(),
             colours =
                 mapOf(
-                    "riptide" to ShowColours(Color(0xFF123047), Color(0xFF4FC3F7)),
-                    "prime-defenders" to ShowColours(Color(0xFF3D1420), Color(0xFFFF6B6B)),
-                    "upp" to ShowColours(Color(0xFF2A2A2A), Color(0xFFD0D0D0)),
+                    "riptide" to ShowColours(ComposeColor(0xFF123047), ComposeColor(0xFF4FC3F7)),
+                    "prime-defenders" to
+                        ShowColours(ComposeColor(0xFF3D1420), ComposeColor(0xFFFF6B6B)),
+                    "upp" to ShowColours(ComposeColor(0xFF2A2A2A), ComposeColor(0xFFD0D0D0)),
                 ),
         )
         shell.select(Section.JRWI_HOME)
@@ -1185,7 +1185,7 @@ private fun madeUpPattern(): ImageBitmap {
     canvas.drawRect(0f, 0f, 600f, 600f, Paint().apply { color = JrwiColors.Background })
     val line =
         Paint().apply {
-            color = Color(0xFF1C1F33)
+            color = ComposeColor(0xFF1C1F33)
             style = PaintingStyle.Stroke
             strokeWidth = 3f
         }
