@@ -411,7 +411,10 @@ fun <T> ListFooter(list: PagedList<T>, emptyText: String? = null) {
     )
 }
 
-/** Calls [onLoadMore] when the grid is scrolled close to its end. */
+/**
+ * Calls [onLoadMore] when the grid is scrolled close to its end, and again after each page while
+ * the end is still in sight, so a wide window fills without scrolling.
+ */
 @Composable
 fun LoadMoreEffect(state: LazyGridState, onLoadMore: () -> Unit) {
     val current by rememberUpdatedState(onLoadMore)
@@ -419,10 +422,14 @@ fun LoadMoreEffect(state: LazyGridState, onLoadMore: () -> Unit) {
         snapshotFlow {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount > 0 && last >= info.totalItemsCount - LOAD_MORE_THRESHOLD
+            val nearEnd =
+                info.totalItemsCount > 0 && last >= info.totalItemsCount - LOAD_MORE_THRESHOLD
+            // How many there are while near the end, so a page that arrives and still leaves the
+            // end in sight asks for the next one, until the window is full or the list ends
+            if (nearEnd) info.totalItemsCount else -1
         }
             .distinctUntilChanged()
-            .collect { nearEnd -> if (nearEnd) current() }
+            .collect { count -> if (count >= 0) current() }
     }
 }
 
@@ -433,10 +440,14 @@ fun LoadMoreEffect(state: LazyListState, onLoadMore: () -> Unit) {
         snapshotFlow {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            info.totalItemsCount > 0 && last >= info.totalItemsCount - LOAD_MORE_THRESHOLD
+            val nearEnd =
+                info.totalItemsCount > 0 && last >= info.totalItemsCount - LOAD_MORE_THRESHOLD
+            // How many there are while near the end, so a page that arrives and still leaves the
+            // end in sight asks for the next one, until the window is full or the list ends
+            if (nearEnd) info.totalItemsCount else -1
         }
             .distinctUntilChanged()
-            .collect { nearEnd -> if (nearEnd) current() }
+            .collect { count -> if (count >= 0) current() }
     }
 }
 
