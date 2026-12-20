@@ -44,6 +44,7 @@ import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.Section
 import dev.jdtech.tubedroid.desktop.WatchHistory
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorExtras
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
@@ -92,6 +93,8 @@ class HomeModel(
     private val sync: ProgressSync? = null,
     /** The media coordinator, for Watch Later's playlist and count (contract v0.7). */
     private val coordinator: Coordinator? = null,
+    /** Its Continue watching with TubeArchivist's videos on it (contract v0.14). */
+    private val extras: CoordinatorExtras? = null,
 ) {
     var featured by mutableStateOf<List<TaChannel>>(emptyList())
         private set
@@ -300,13 +303,35 @@ class HomeModel(
     private fun loadContinueWatching() {
         scope.launch {
             try {
-                val videos = api.getVideos(watch = "continue").data
+                // The coordinator's list, last played first across devices, with each video on it,
+                // so one read older than TubeArchivist's first page of started videos shows too
+                val fromCoordinator =
+                    withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) {
+                        try {
+                            extras?.continueWithVideos(COORDINATOR_CONTINUE)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                val started = api.getVideos(watch = "continue").data
+                val known = started.map { it.youtubeId }.toSet()
+                val videos =
+                    started +
+                        fromCoordinator.orEmpty().mapNotNull { entry ->
+                            entry.video?.takeIf {
+                                !entry.finished &&
+                                    it.player?.watched != true &&
+                                    it.youtubeId !in known
+                            }
+                        }
                 // Playlists watched on the phone count too
                 history.sync()
                 // What was played last comes first, on whichever device that was: by Jellyfin's
                 // dates, which the phone app goes by too, and by what this computer played itself.
                 // Videos neither knows of come after, in TubeArchivist's order
-                val elsewhere = playedElsewhere()
+                val elsewhere = playedElsewhere(fromCoordinator)
                 fun playedAt(videoId: String): Long =
                     maxOf(history.lastPlayed(videoId) ?: 0L, elsewhere[videoId] ?: 0L)
                 // A playlist takes the place of its video
@@ -338,10 +363,22 @@ class HomeModel(
      * through Jellyfin, and this app tells Jellyfin when it plays one. Empty when neither answers
      * in time.
      */
-    private suspend fun playedElsewhere(): Map<String, Long> {
+    private suspend fun playedElsewhere(
+        read: List<CoordinatorExtras.ContinueEntry>?
+    ): Map<String, Long> {
         // The coordinator knows only the saves sent to it since it keeps places, and not every
-        // way the phone plays a video, so Jellyfin's dates stay, the later of the two winning
-        val coordinator = withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { sync?.lastPlayed() }.orEmpty()
+        // way the phone plays a video, so Jellyfin's dates stay, the later of the two winning.
+        // Its list with the videos has the times already, so it isn't asked twice
+        val coordinator =
+            read?.let { entries ->
+                entries
+                    .mapNotNull { entry ->
+                        val id = entry.youtubeId ?: return@mapNotNull null
+                        val at = entry.updatedAt?.let(::epochMillis) ?: return@mapNotNull null
+                        id to at
+                    }
+                    .toMap()
+            } ?: withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { sync?.lastPlayed() }.orEmpty()
         val jellyfin = jellyfinPlayed()
         return (jellyfin.keys + coordinator.keys).associateWith { id ->
             maxOf(jellyfin[id] ?: 0L, coordinator[id] ?: 0L)
@@ -395,6 +432,7 @@ class HomeModel(
     companion object {
         private const val FEATURED_COUNT = 10
         private const val MAX_PLAYLISTS = 5
+        private const val COORDINATOR_CONTINUE = 20
         private const val RETURN_DELAY_MS = 1_000L
 
         /** How long Home waits for the coordinator's word before looking for itself. */
@@ -440,7 +478,15 @@ fun HomeScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("home") { scope ->
-            HomeModel(app.api, app.history, app.jellyfin, scope, app.progress, app.coordinator)
+            HomeModel(
+                app.api,
+                app.history,
+                app.jellyfin,
+                scope,
+                app.progress,
+                app.coordinator,
+                app.coordinatorExtras,
+            )
         }
     LaunchedEffect(Unit) { model.onShown() }
     // New downloads into Latest videos as they come
@@ -767,3 +813,9 @@ val VIDEO_CARD_MIN_WIDTH = 260.dp
 fun RefreshButton(onClick: () -> Unit) {
     RoundIconButton(icon = "ic_refresh", label = "Refresh", onClick = onClick)
 }
+
+// An ISO time in milliseconds, or null
+private fun epochMillis(iso: String): Long? = runCatching {
+    java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
+}
+    .getOrNull()

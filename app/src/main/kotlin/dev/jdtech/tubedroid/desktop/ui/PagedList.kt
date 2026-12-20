@@ -34,6 +34,10 @@ class PagedList<T>(
     private var page = 0
     private var job: Job? = null
 
+    /** How many pages are shown, which a quiet refresh reads again. */
+    val pagesShown: Int
+        get() = page
+
     fun loadMore() {
         if (loading || endReached) return
         loading = true

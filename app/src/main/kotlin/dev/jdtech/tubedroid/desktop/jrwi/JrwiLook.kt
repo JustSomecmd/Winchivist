@@ -143,10 +143,16 @@ class JrwiLook(private val app: AppGraph) {
         val read =
             withContext(Dispatchers.IO) {
                 folder.listFiles().orEmpty().mapNotNull { file ->
+                    val name = file.name.takeIf { it.startsWith(SHOW_PREFIX) && '.' !in it }
+                    val showId = name?.let { showIdOf(it.removePrefix(SHOW_PREFIX)) }
                     when {
-                        file.name.startsWith(SHOW_PREFIX) ->
-                            file.name.removePrefix(SHOW_PREFIX) to file
-                        else -> null
+                        name == null -> null
+                        // A copy an older version kept under the show's own ID: read again anew
+                        showId == null || SHOW_PREFIX + fileNameOf(showId) != name -> {
+                            file.delete()
+                            null
+                        }
+                        else -> showId to file
                     }
                 }
             }
@@ -187,7 +193,7 @@ class JrwiLook(private val app: AppGraph) {
             // Its address changes only with a new picture
             val kept = withContext(Dispatchers.IO) { urlFile.takeIf { it.isFile }?.readText() }
             if (kept != background.url || !siteFile.isFile) {
-                val bytes = fetch(api.fileUrl(background.url)) ?: return
+                val bytes = fetch(api.fileUrl(background.url))?.bytes ?: return
                 withContext(Dispatchers.IO) {
                     folder.mkdirs()
                     siteFile.writeBytes(bytes)
@@ -207,8 +213,20 @@ class JrwiLook(private val app: AppGraph) {
     }
 
     private suspend fun readPicture(showId: String, address: String) {
-        val bytes = fetch(app.jrwi.api.fileUrl(address)) ?: return
-        val file = File(folder, SHOW_PREFIX + showId)
+        val file = File(folder, SHOW_PREFIX + fileNameOf(showId))
+        // Asked with what the kept copy was sent with, so an unchanged picture isn't sent again
+        val tagFile = File(folder, file.name + ".tag")
+        val kept = withContext(Dispatchers.IO) { tagFile.takeIf { it.isFile }?.readText() }
+        val fetched =
+            fetch(
+                app.jrwi.api.fileUrl(address),
+                kept?.takeIf { file.isFile && pictures[showId] != null },
+            ) ?: return
+        val bytes = fetched.bytes ?: return
+        withContext(Dispatchers.IO) {
+            folder.mkdirs()
+            if (fetched.tag != null) tagFile.writeText(fetched.tag) else tagFile.delete()
+        }
         val same =
             withContext(Dispatchers.IO) {
                 file.isFile &&
@@ -230,7 +248,16 @@ class JrwiLook(private val app: AppGraph) {
         takePicture(showId, file)
     }
 
-    private suspend fun fetch(url: String?): ByteArray? {
+    /**
+     * What a fetch got: the picture, or null when it's unchanged, and what to ask with next time.
+     */
+    private class Fetched(val bytes: ByteArray?, val tag: String?)
+
+    /**
+     * Fetches a picture of at most [MAX_BYTES], asking with [tag] (a kept ETag or date) whether it
+     * changed. Null when it couldn't be had.
+     */
+    private suspend fun fetch(url: String?, tag: String? = null): Fetched? {
         if (url == null) return null
         val api = app.jrwi.api
         return try {
@@ -244,10 +271,26 @@ class JrwiLook(private val app: AppGraph) {
                             if (target != null && api.isArchiverUrl(target)) {
                                 api.authHeader?.let { header("Authorization", it) }
                             }
+                            when {
+                                tag == null -> {}
+                                tag.startsWith(ETAG) ->
+                                    header("If-None-Match", tag.removePrefix(ETAG))
+                                tag.startsWith(DATE) ->
+                                    header("If-Modified-Since", tag.removePrefix(DATE))
+                            }
                         }
                         .build()
                 client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null else response.body.bytes()
+                    if (response.code == 304) return@use Fetched(null, tag)
+                    if (!response.isSuccessful) return@use null
+                    // A picture far bigger than any show's is refused rather than held in memory
+                    if (response.body.contentLength() > MAX_BYTES) return@use null
+                    val bytes = response.body.byteStream().readNBytes(MAX_BYTES + 1)
+                    if (bytes.size > MAX_BYTES) return@use null
+                    val next =
+                        response.header("ETag")?.let { ETAG + it }
+                            ?: response.header("Last-Modified")?.let { DATE + it }
+                    Fetched(bytes, next)
                 }
             }
         } catch (e: CancellationException) {
@@ -287,6 +330,21 @@ class JrwiLook(private val app: AppGraph) {
     companion object {
         private const val SITE_LOOK = "site_look"
         private const val SHOW_PREFIX = "show-"
+        private const val MAX_BYTES = 20 * 1024 * 1024
+        private const val ETAG = "etag:"
+        private const val DATE = "date:"
+
+        // A show's ID as a file name: the archiver's word, so written in letters a name can hold
+        private fun fileNameOf(showId: String): String =
+            java.util.Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(showId.toByteArray(Charsets.UTF_8))
+
+        private fun showIdOf(name: String): String? = runCatching {
+            String(java.util.Base64.getUrlDecoder().decode(name), Charsets.UTF_8)
+        }
+            .getOrNull()
+
         private const val SITE_FILE = "site-pattern"
         private const val SITE_URL_FILE = "site-pattern.url"
         private const val SITE_ON_FILE = "site-pattern.on"

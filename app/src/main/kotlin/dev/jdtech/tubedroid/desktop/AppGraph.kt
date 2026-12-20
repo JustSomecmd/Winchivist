@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorExtras
 import dev.jdtech.tubedroid.desktop.coordinator.Holdings
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
@@ -32,6 +33,8 @@ class AppGraph(val settings: AppSettings) {
     val api = TaApi(settings)
     /** The media coordinator, when one is set up in Settings. */
     val coordinator = Coordinator(settings.coordinator)
+    /** The coordinator's newest parts, until the shared library reads them. */
+    val coordinatorExtras = CoordinatorExtras(settings.coordinator, coordinator)
     /** The coordinator's link table, asked in place of Winchivist's own lookups where it can be. */
     val links = Links(coordinator)
     /** What the coordinator and the archiver tell by themselves, once started by the app. */

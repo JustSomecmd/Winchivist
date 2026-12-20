@@ -167,6 +167,8 @@ class Holdings(private val app: AppGraph) {
                     ?.takeIf { it.isYoutube }
                     ?.youtubeId
                 ?: return
+        // It names a file and a TubeArchivist address, so it has to be a video ID
+        if (!isYoutubeId(youtubeId)) return
         held.forEach { app.downloads.handOver(it.id, youtubeId) }
     }
 
@@ -188,7 +190,9 @@ class Holdings(private val app: AppGraph) {
             val item = quietly { jrwi.getItem(kept.episode!!.item) } ?: return
             val video = item.video ?: continue
             val youtubeId = video.youtubeId
-            if (video.isYoutube && youtubeId != null) app.downloads.handOver(kept.id, youtubeId)
+            if (video.isYoutube && isYoutubeId(youtubeId)) {
+                app.downloads.handOver(kept.id, youtubeId!!)
+            }
         }
         app.settings.handOversChecked = System.currentTimeMillis().toString()
     }

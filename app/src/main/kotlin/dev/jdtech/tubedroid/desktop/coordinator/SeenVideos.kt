@@ -55,9 +55,9 @@ class SeenVideos(private val coordinator: Coordinator, private val settings: App
         scope.launch { events.collect { take(it) } }
         scope.launch {
             delay(START_AFTER_MS)
+            // Only what's queued goes; the counts are read when Channels opens
             while (true) {
-                send()
-                refresh()
+                if (queued().isNotEmpty()) send()
                 delay(AGAIN_MS)
             }
         }
@@ -70,12 +70,14 @@ class SeenVideos(private val coordinator: Coordinator, private val settings: App
     fun markUnseen(youtubeId: String) = mark(youtubeId, seen = false)
 
     private fun mark(youtubeId: String, seen: Boolean) {
+        if (!isYoutubeId(youtubeId)) return
         val queue = queued().toMutableMap()
         queue[youtubeId] = seen
         keep(queue)
         scope.launch {
-            send()
-            refresh()
+            // The counts are read again only when a mark changed one: opening a video that was
+            // seen already changes nothing, and other devices' marks come as events
+            if (send()) refresh()
         }
     }
 
@@ -100,20 +102,24 @@ class SeenVideos(private val coordinator: Coordinator, private val settings: App
         }
     }
 
-    /** Sends what's queued, each way at once; what doesn't go stays for the next time. */
-    private suspend fun send() {
+    /**
+     * Sends what's queued, each way at once; what doesn't go stays for the next time. Returns
+     * whether any count changed.
+     */
+    private suspend fun send(): Boolean {
         sending.withLock {
-            val queue = queued()
-            if (queue.isEmpty() || !coordinator.isConfigured) return
+            val queue = queued().filterKeys(::isYoutubeId)
+            if (queue.isEmpty() || !coordinator.isConfigured) return false
             try {
-                if (!coordinator.has(CoordinatorFeature.SEEN_VIDEOS)) return
+                if (!coordinator.has(CoordinatorFeature.SEEN_VIDEOS)) return false
                 val seen = queue.filterValues { it }.keys
                 val unseen = queue.filterValues { !it }.keys
-                withContext(Dispatchers.IO) {
-                    if (seen.isNotEmpty()) coordinator.api.markSeen(seen)
+                var changed = 0
+                if (seen.isNotEmpty()) {
+                    changed += withContext(Dispatchers.IO) { coordinator.api.markSeen(seen) }
                 }
                 if (unseen.isNotEmpty() && coordinator.has(CoordinatorFeature.SEEN_UNMARK)) {
-                    withContext(Dispatchers.IO) { coordinator.api.markUnseen(unseen) }
+                    changed += withContext(Dispatchers.IO) { coordinator.api.markUnseen(unseen) }
                 }
                 // Marks made while these were on their way stay queued
                 val now = queued().toMutableMap()
@@ -122,11 +128,13 @@ class SeenVideos(private val coordinator: Coordinator, private val settings: App
                     // A coordinator without unmarking can't take them; they'd wait for ever
                     unseen.forEach { now.remove(it) }
                 }
-                keep(now)
+                keep(now.filterKeys(::isYoutubeId))
+                return changed > 0
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 System.err.println("Couldn't tell the coordinator which videos were seen: $e")
+                return false
             }
         }
     }
@@ -165,3 +173,12 @@ class SeenVideos(private val coordinator: Coordinator, private val settings: App
         fun badge(count: Int): String = if (count > 99) "99+" else count.toString()
     }
 }
+
+private val YOUTUBE_ID = Regex("[A-Za-z0-9_-]{11}")
+
+/**
+ * Whether [id] is a YouTube video ID as TubeArchivist keeps them: 11 letters, digits, `-` and `_`.
+ * An ID that comes from another server is checked before it goes into a request's address or a
+ * file's name.
+ */
+fun isYoutubeId(id: String?): Boolean = id != null && YOUTUBE_ID.matches(id)

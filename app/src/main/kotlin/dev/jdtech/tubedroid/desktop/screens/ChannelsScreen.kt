@@ -30,16 +30,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.jdtech.jellyfin.coordinator.CoordinatorChannelSize
-import dev.jdtech.jellyfin.coordinator.CoordinatorChannelSizes
-import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
-import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorExtras
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.ChannelItem
 import dev.jdtech.tubedroid.desktop.ui.GridScrollbar
@@ -83,7 +80,7 @@ enum class ChannelOrder(val label: String, val key: String) {
 class ChannelsModel(
     private val api: TaApi,
     private val scope: CoroutineScope,
-    private val coordinator: Coordinator? = null,
+    private val extras: CoordinatorExtras? = null,
     private val settings: AppSettings? = null,
 ) {
     var tab by mutableStateOf(ChannelsTab.SUBSCRIBED)
@@ -109,7 +106,7 @@ class ChannelsModel(
         private set
 
     /** Each channel's size on the server and videos, from the coordinator, by channel ID. */
-    var sizes by mutableStateOf<Map<String, CoordinatorChannelSize>>(emptyMap())
+    var sizes by mutableStateOf<Map<String, CoordinatorExtras.ChannelSize>>(emptyMap())
         private set
 
     /** Whether the coordinator can say the channels' sizes, so they can be ordered by size. */
@@ -127,8 +124,8 @@ class ChannelsModel(
     private var job: Job? = null
 
     init {
-        readSizes()
-        if (order != ChannelOrder.NAME) readEvery()
+        // One request to the coordinator either way: the whole list reads the sizes too
+        if (order == ChannelOrder.NAME) readSizes() else readEvery()
     }
 
     fun orderBy(next: ChannelOrder) {
@@ -136,9 +133,9 @@ class ChannelsModel(
         order = next
         settings?.channelOrder = next.key
         grids.values.forEach { scope.launch { it.scrollToItem(0) } }
-        if (next != ChannelOrder.NAME && (everyChannel == null || next == ChannelOrder.NEWEST)) {
-            readEvery()
-        }
+        // The coordinator's list has every channel's newest download; TubeArchivist's doesn't
+        val newestMissing = next == ChannelOrder.NEWEST && newest.isEmpty()
+        if (next != ChannelOrder.NAME && (everyChannel == null || newestMissing)) readEvery()
     }
 
     /** What the tab shows in an order other than [ChannelOrder.NAME]: every channel, ordered. */
@@ -160,22 +157,39 @@ class ChannelsModel(
         }
     }
 
-    /** "3 days ago · 12.4 GB": its newest download's age, where known, and its size. */
-    fun detailOf(channel: TaChannel): String? =
-        listOfNotNull(
+    /**
+     * "3 days ago · 12.4 GB": its newest download's age, where known, and its size; with
+     * "subscribers as of 3 Dec" when TubeArchivist lost the count and the coordinator kept it.
+     */
+    fun detailOf(channel: TaChannel): String? {
+        val size = sizes[channel.id]
+        return listOfNotNull(
                 newest[channel.id]?.let {
                     relativeDate(java.time.Instant.ofEpochSecond(it).toString())
                 },
-                sizes[channel.id]
-                    ?.takeIf { it.videos > 0 }
-                    ?.let { formatSize(it.mediaSize, metric) },
+                size?.takeIf { it.videos > 0 }?.let { formatSize(it.mediaSize, metric) },
+                size
+                    ?.takeIf { it.subscribersKept }
+                    ?.subscribersAsOf
+                    ?.let { "subscribers as of ${shortDate(it)}" },
             )
             .joinToString(" · ")
             .ifEmpty { null }
+    }
+
+    /**
+     * [channel] with the subscribers the coordinator kept, where TubeArchivist lost them to a 0.
+     */
+    fun withKept(channel: TaChannel): TaChannel {
+        val size = sizes[channel.id] ?: return channel
+        val subs = size.subscribers ?: return channel
+        return if (size.subscribersKept && (channel.subs ?: 0L) == 0L) channel.copy(subs = subs)
+        else channel
+    }
 
     fun refresh() {
-        readSizes()
         if (order == ChannelOrder.NAME) {
+            readSizes()
             when (tab) {
                 ChannelsTab.SUBSCRIBED -> subscribed.reload()
                 ChannelsTab.ALL -> all.reload()
@@ -185,29 +199,26 @@ class ChannelsModel(
         }
     }
 
-    // The coordinator's sizes, shown in every order. One request for every channel
-    private var sizesRead: CoordinatorChannelSizes? = null
-
     private fun readSizes() {
         scope.launch {
             metric = quietly { api.usesMetricSizes() } ?: metric
-            val read = readSizesNow() ?: return@launch
-            sizes = read.channels.associateBy { it.channelId }
+            readSizesNow()
         }
     }
 
-    private suspend fun readSizesNow(): CoordinatorChannelSizes? {
-        val coordinator = coordinator ?: return null
-        if (!quietly { coordinator.has(CoordinatorFeature.CHANNEL_SIZES) }.let { it == true }) {
-            hasSizes = false
-            return null
-        }
-        val read = quietly {
-            coordinator.api.getChannelSizes(sort = "name", order = "asc")
-        }
-            ?.takeIf { it.indexed != null }
+    /**
+     * The coordinator's list of every channel (contract v0.10 and v0.14), kept as the sizes, the
+     * newest downloads and the subscribers it knows. One request for every channel.
+     */
+    private suspend fun readSizesNow(): CoordinatorExtras.ChannelSizes? {
+        val read = extras?.let { quietly { it.channelSizes() } }
         hasSizes = read != null
-        sizesRead = read ?: sizesRead
+        if (read != null) {
+            sizes = read.channels.associateBy { it.channelId }
+            val dates =
+                read.channels.mapNotNull { c -> c.newestDownload?.let { c.channelId to it } }
+            if (dates.isNotEmpty()) newest = dates.toMap()
+        }
         return read
     }
 
@@ -218,22 +229,22 @@ class ChannelsModel(
             loadingEvery = true
             everyError = null
             try {
-                val fromCoordinator =
-                    readSizesNow()?.also { read ->
-                        sizes = read.channels.associateBy { it.channelId }
-                    }
+                metric = quietly { api.usesMetricSizes() } ?: metric
+                val fromCoordinator = readSizesNow()
                 val channels =
                     fromCoordinator?.channels?.mapNotNull { size ->
                         size.channel?.let { channel ->
-                            // The coordinator knows the subscribers even where its copy of
-                            // the channel doesn't say them
-                            if (channel.subs == null && size.subscribers != null) {
-                                channel.copy(subs = size.subscribers)
-                            } else channel
+                            // The coordinator knows the subscribers where TubeArchivist's copy
+                            // has none, or has lost them to a 0 (a kept count, contract v0.13)
+                            val subs = size.subscribers
+                            val lost =
+                                channel.subs == null || (channel.subs == 0L && size.subscribersKept)
+                            if (lost && subs != null) channel.copy(subs = subs) else channel
                         }
                     } ?: readAllChannels()
                 everyChannel = channels
-                if (order == ChannelOrder.NEWEST) newest = readNewest(channels)
+                // Only TubeArchivist's own list needs its videos read for the order
+                if (order == ChannelOrder.NEWEST && newest.isEmpty()) newest = readNewest(channels)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -315,7 +326,7 @@ fun ChannelsScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("channels") { scope ->
-            ChannelsModel(app.api, scope, app.coordinator, app.settings)
+            ChannelsModel(app.api, scope, app.coordinatorExtras, app.settings)
         }
     var subscribing by remember { mutableStateOf(false) }
     // Each channel's unseen videos, read as the page opens and followed while it's open
@@ -374,6 +385,7 @@ fun ChannelsScreen() {
                 detail = model::detailOf,
                 onClick = { navigator.open(Route.Channel(it)) },
                 unseen = app.seen.unseen,
+                shown = model::withKept,
             )
         } else {
             OrderedChannelGrid(
@@ -408,6 +420,7 @@ private fun ChannelGrid(
     detail: (TaChannel) -> String?,
     onClick: (String) -> Unit,
     unseen: Map<String, Int> = emptyMap(),
+    shown: (TaChannel) -> TaChannel = { it },
 ) {
     LoadMoreEffect(state) { list.loadMore() }
     Box(modifier = Modifier.fillMaxSize()) {
@@ -421,7 +434,7 @@ private fun ChannelGrid(
         ) {
             items(list.items, key = { it.id }) { channel ->
                 ChannelItem(
-                    channel = channel,
+                    channel = shown(channel),
                     onClick = { onClick(channel.id) },
                     detail = detail(channel),
                     unseen = unseen[channel.id],
@@ -523,3 +536,10 @@ fun TextInputDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+// "3 Dec", from an ISO time
+private fun shortDate(iso: String): String = runCatching {
+    java.time.OffsetDateTime.parse(iso)
+        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH))
+}
+    .getOrDefault(iso.take(10))

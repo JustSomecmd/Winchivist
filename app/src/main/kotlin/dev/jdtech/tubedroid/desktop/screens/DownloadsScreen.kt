@@ -102,10 +102,13 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
     suspend fun followNotifications(live: LiveUpdates? = null, coordinator: Coordinator? = null) {
         var queueRead = System.currentTimeMillis()
         while (true) {
-            if (System.currentTimeMillis() - queueRead >= QUEUE_CHECK_MS) {
+            val list = lists.getValue(filter)
+            // Every page shown is read again, so a long queue scrolled far is looked at less often
+            val every = if (list.pagesShown > 2) QUEUE_CHECK_MS * 3 else QUEUE_CHECK_MS
+            if (System.currentTimeMillis() - queueRead >= every) {
                 queueRead = System.currentTimeMillis()
                 try {
-                    lists.getValue(filter).refreshQuietly()
+                    list.refreshQuietly()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

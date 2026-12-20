@@ -58,6 +58,7 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.isYoutubeId
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.HEADER_HEIGHT
 import dev.jdtech.tubedroid.desktop.ui.LocalOwnWindowBar
@@ -310,7 +311,7 @@ fun JrwiItemPicture(
         item.video
             ?.takeIf { it.isYoutube && (it.size != null || it.handedOver != null) }
             ?.youtubeId
-            ?.takeIf { app.api.isConfigured }
+            ?.takeIf { app.api.isConfigured && isYoutubeId(it) }
     // Held per video, so a card shown for another episode doesn't keep this one's picture
     var taPath by remember(youtubeId) { mutableStateOf(youtubeId?.let { TaThumbnails.known[it] }) }
     LaunchedEffect(youtubeId) {
