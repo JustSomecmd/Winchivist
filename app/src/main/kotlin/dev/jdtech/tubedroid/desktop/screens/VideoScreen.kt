@@ -63,6 +63,7 @@ import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
+import dev.jdtech.tubedroid.desktop.coordinator.SeenVideos
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -114,6 +115,8 @@ class VideoModel(
     private val coordinator: Coordinator? = null,
     /** Jellyfin, whose favourite on the video's copy there is the page's "liked". */
     private val jellyfin: JellyfinClient? = null,
+    /** Seen across devices: opening the page marks the video seen (contract v0.12). */
+    private val seen: SeenVideos? = null,
 ) {
     var video by mutableStateOf<TaVideo?>(null)
         private set
@@ -196,7 +199,14 @@ class VideoModel(
     val serverScroll = ScrollState(0)
 
     init {
+        // Only as the page first opens: one marked unseen here stays so when it reloads
+        seen?.markSeen(videoId)
         load()
+    }
+
+    fun markUnseen(onMessage: (String) -> Unit) {
+        seen?.markUnseen(videoId) ?: return
+        onMessage("Marked as not seen")
     }
 
     fun load() {
@@ -339,6 +349,7 @@ fun VideoScreen(videoId: String, playlistId: String?) {
                 app.progress,
                 app.coordinator,
                 app.jellyfin,
+                app.seen,
             )
         }
     val canGoBack = LocalCanGoBack.current
@@ -477,6 +488,10 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
                             listOfNotNull(
                                 ItemAction("Play from the start") { onPlay(true) }
                                     .takeIf { position != null },
+                                ItemAction("Mark as unseen") {
+                                        model.markUnseen(navigator::message)
+                                    }
+                                    .takeIf { app.seen.canUnmark },
                                 download
                                     ?.takeIf { it.state == LocalDownload.State.DONE }
                                     ?.let {

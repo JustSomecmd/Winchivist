@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -59,6 +62,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.coordinator.SeenVideos
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -285,6 +289,8 @@ fun ChannelItem(
     modifier: Modifier = Modifier,
     /** Under the subscribers, such as its newest download's age and its size on the server. */
     detail: String? = null,
+    /** How many of its videos haven't been opened yet, on any device; nothing for 0 or null. */
+    unseen: Int? = null,
 ) {
     MediaCard(
         title = channel.name,
@@ -295,6 +301,23 @@ fun ChannelItem(
         detail = detail,
     ) {
         TaImage(path = channel.thumbUrl, modifier = Modifier.fillMaxSize())
+        unseen
+            ?.takeIf { it > 0 }
+            ?.let { count ->
+                Text(
+                    text = SeenVideos.badge(count),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier =
+                        Modifier.align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .semantics { contentDescription = "$count not seen" },
+                )
+            }
     }
 }
 

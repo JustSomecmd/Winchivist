@@ -45,6 +45,12 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
      */
     var jrwiNextAs: String by stored<String>("jrwi_next_as", NEXT_AS_VIDEO)
 
+    /**
+     * Seen and unseen marks waiting to go to the coordinator, as a JSON object of YouTube ID to
+     * true (seen) or false (unseen again).
+     */
+    var seenQueue: String? by stored<String?>("seen_queue", null)
+
     /** How the Channels page orders its channels: a [ChannelOrder]'s key. */
     var channelOrder: String? by stored<String?>("channel_order", null)
 

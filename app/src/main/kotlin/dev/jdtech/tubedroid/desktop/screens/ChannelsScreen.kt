@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -317,6 +318,8 @@ fun ChannelsScreen() {
             ChannelsModel(app.api, scope, app.coordinator, app.settings)
         }
     var subscribing by remember { mutableStateOf(false) }
+    // Each channel's unseen videos, read as the page opens and followed while it's open
+    LaunchedEffect(Unit) { app.seen.refresh() }
     val orders = ChannelOrder.entries.filter { it != ChannelOrder.SIZE || model.hasSizes }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -349,7 +352,12 @@ fun ChannelsScreen() {
                 label = "Subscribe to channels",
                 onClick = { subscribing = true },
             )
-            RefreshButton(onClick = model::refresh)
+            RefreshButton(
+                onClick = {
+                    model.refresh()
+                    app.seen.refresh()
+                }
+            )
         }
         val state = model.grids.getValue(model.tab)
         if (model.order == ChannelOrder.NAME) {
@@ -365,6 +373,7 @@ fun ChannelsScreen() {
                     else "No channels yet",
                 detail = model::detailOf,
                 onClick = { navigator.open(Route.Channel(it)) },
+                unseen = app.seen.unseen,
             )
         } else {
             OrderedChannelGrid(
@@ -398,6 +407,7 @@ private fun ChannelGrid(
     emptyText: String,
     detail: (TaChannel) -> String?,
     onClick: (String) -> Unit,
+    unseen: Map<String, Int> = emptyMap(),
 ) {
     LoadMoreEffect(state) { list.loadMore() }
     Box(modifier = Modifier.fillMaxSize()) {
@@ -414,6 +424,7 @@ private fun ChannelGrid(
                     channel = channel,
                     onClick = { onClick(channel.id) },
                     detail = detail(channel),
+                    unseen = unseen[channel.id],
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) { ListFooter(list, emptyText = emptyText) }
@@ -444,6 +455,7 @@ private fun OrderedChannelGrid(
                     channel = channel,
                     onClick = { onClick(channel.id) },
                     detail = model.detailOf(channel),
+                    unseen = LocalApp.current.seen.unseen[channel.id],
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {

@@ -10,6 +10,7 @@ import dev.jdtech.tubedroid.desktop.coordinator.Holdings
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync
+import dev.jdtech.tubedroid.desktop.coordinator.SeenVideos
 import dev.jdtech.tubedroid.desktop.coordinator.SharedSettingsSync
 import dev.jdtech.tubedroid.desktop.jellyfin.JellyfinClient
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiDownloader
@@ -61,6 +62,8 @@ class AppGraph(val settings: AppSettings) {
     val holdings = Holdings(this)
     /** The JRWI site's pattern, and the shows' pictures and colours, kept on this PC. */
     val jrwiLook = JrwiLook(this)
+    /** Videos seen across devices, and each channel's unseen ones, kept by the coordinator. */
+    val seen by lazy { SeenVideos(coordinator, settings) }
     val audio = AudioPlayer(this)
     val compute = ComputeBox(this)
 
