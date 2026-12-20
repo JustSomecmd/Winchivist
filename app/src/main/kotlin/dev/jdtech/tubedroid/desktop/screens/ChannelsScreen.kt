@@ -33,8 +33,11 @@ import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.tubedroid.desktop.AppSettings
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorExtras
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -82,6 +85,8 @@ class ChannelsModel(
     private val scope: CoroutineScope,
     private val extras: CoordinatorExtras? = null,
     private val settings: AppSettings? = null,
+    /** Tells every page of a change made here. */
+    private val changes: PageChanges? = null,
 ) {
     var tab by mutableStateOf(ChannelsTab.SUBSCRIBED)
     var order by mutableStateOf(ChannelOrder.of(settings?.channelOrder))
@@ -199,6 +204,21 @@ class ChannelsModel(
         }
     }
 
+    /**
+     * Reads the channels again without showing that it does, after a change somewhere: a download
+     * (sizes and newest downloads), a subscription, a reindex. One request to the coordinator, and
+     * TubeArchivist's pages shown in its own order.
+     */
+    suspend fun refreshQuietly() {
+        if (order == ChannelOrder.NAME) {
+            readSizesNow()
+            subscribed.refreshQuietly()
+            all.refreshQuietly()
+        } else if (!loadingEvery) {
+            readEvery(quiet = true)
+        }
+    }
+
     private fun readSizes() {
         scope.launch {
             metric = quietly { api.usesMetricSizes() } ?: metric
@@ -223,11 +243,11 @@ class ChannelsModel(
     }
 
     /** Every channel: from the coordinator in one request, else every page from TubeArchivist. */
-    private fun readEvery() {
+    private fun readEvery(quiet: Boolean = false) {
         job?.cancel()
         job = scope.launch {
-            loadingEvery = true
-            everyError = null
+            loadingEvery = !quiet
+            if (!quiet) everyError = null
             try {
                 metric = quietly { api.usesMetricSizes() } ?: metric
                 val fromCoordinator = readSizesNow()
@@ -248,7 +268,8 @@ class ChannelsModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                everyError = errorText(e)
+                // A quiet read keeps what's shown
+                if (!quiet || everyChannel == null) everyError = errorText(e)
             } finally {
                 loadingEvery = false
             }
@@ -304,6 +325,7 @@ class ChannelsModel(
             val message =
                 try {
                     api.subscribeToChannels(links)
+                    changes?.changed(Area.CHANNELS)
                     "TubeArchivist is subscribing to the channels"
                 } catch (e: CancellationException) {
                     throw e
@@ -326,8 +348,13 @@ fun ChannelsScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("channels") { scope ->
-            ChannelsModel(app.api, scope, app.coordinatorExtras, app.settings)
+            ChannelsModel(app.api, scope, app.coordinatorExtras, app.settings, app.changes)
         }
+    // Downloads, subscriptions and unseen counts, from here or any device, as they change
+    FollowChanges("channels", Area.CHANNELS) {
+        model.refreshQuietly()
+        app.seen.refresh()
+    }
     var subscribing by remember { mutableStateOf(false) }
     // Each channel's unseen videos, read as the page opens and followed while it's open
     LaunchedEffect(Unit) { app.seen.refresh() }

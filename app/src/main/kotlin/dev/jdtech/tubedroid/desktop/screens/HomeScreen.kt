@@ -38,6 +38,8 @@ import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylistSession
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
@@ -300,6 +302,13 @@ class HomeModel(
         }
     }
 
+    /** Reads Latest videos, Continue watching and Watch Later again, after a change somewhere. */
+    suspend fun refreshQuietly() {
+        loadWatchLater()
+        loadContinueWatching()
+        latest.refreshQuietly()
+    }
+
     private fun loadContinueWatching() {
         scope.launch {
             try {
@@ -489,6 +498,7 @@ fun HomeScreen() {
             )
         }
     LaunchedEffect(Unit) { model.onShown() }
+    FollowChanges("home", Area.VIDEOS, Area.CONTINUE, Area.PLAYLISTS) { model.refreshQuietly() }
     // New downloads into Latest videos as they come
     LaunchedEffect(Unit) { model.followNew(app.live, app.coordinator) }
     // Watch Later's count as it changes, from any device (contract v0.7)

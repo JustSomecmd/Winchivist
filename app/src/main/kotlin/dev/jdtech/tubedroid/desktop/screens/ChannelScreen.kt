@@ -47,9 +47,12 @@ import dev.jdtech.jellyfin.tubearchivist.TaChannelNav
 import dev.jdtech.jellyfin.tubearchivist.TaChannelTotals
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
@@ -125,6 +128,8 @@ class ChannelModel(
     private val api: TaApi,
     private val scope: CoroutineScope,
     val channelId: String,
+    /** Tells every page of a change made here. */
+    private val changes: PageChanges? = null,
 ) {
     var channel by mutableStateOf<TaChannel?>(null)
         private set
@@ -223,6 +228,25 @@ class ChannelModel(
         loadTotals()
     }
 
+    /**
+     * Reads the channel, its totals and the lists shown again without showing that it does, after a
+     * change somewhere: a download, a mark, a subscription.
+     */
+    suspend fun refreshQuietly() {
+        if (loading) return
+        try {
+            channel = api.getChannel(channelId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Shown as it was
+        }
+        loadTotals()
+        videoLists.values.forEach { it.refreshQuietly() }
+        playlists.refreshQuietly()
+        serverVideos.refreshQuietly()
+    }
+
     private fun loadTotals() {
         scope.launch {
             try {
@@ -277,6 +301,7 @@ class ChannelModel(
             try {
                 api.setChannelSubscribed(channelId, subscribed)
                 channel = channel?.copy(subscribed = subscribed)
+                changes?.changed(Area.CHANNELS)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -308,6 +333,7 @@ class ChannelModel(
             try {
                 onMessage(api.runVideoAction(action, ids))
                 selected = emptySet()
+                changes?.changed(Area.VIDEOS, Area.CHANNELS, Area.PLAYLISTS)
                 if (action == VideoAction.DELETE) {
                     serverVideos.reload()
                     videoLists.values.forEach { it.reload() }
@@ -328,7 +354,11 @@ class ChannelModel(
 fun ChannelScreen(channelId: String) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
-    val model = rememberPageModel("channel") { scope -> ChannelModel(app.api, scope, channelId) }
+    val model =
+        rememberPageModel("channel") { scope ->
+            ChannelModel(app.api, scope, channelId, app.changes)
+        }
+    FollowChanges("channel", Area.VIDEOS, Area.CHANNELS, Area.PLAYLISTS) { model.refreshQuietly() }
     val canGoBack = LocalCanGoBack.current
     PageName(model.channel?.name)
 

@@ -27,9 +27,12 @@ import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.jellyfin.tubearchivist.loadPlaylist
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
@@ -57,6 +60,8 @@ class PlaylistModel(
     private val api: TaApi,
     private val scope: CoroutineScope,
     val playlistId: String,
+    /** Tells every page of a change made here. */
+    private val changes: PageChanges? = null,
 ) {
     var playlist by mutableStateOf<TaPlaylist?>(null)
         private set
@@ -94,11 +99,26 @@ class PlaylistModel(
         }
     }
 
+    /** Reads the playlist again without showing that it does, after a change somewhere. */
+    suspend fun refreshQuietly() {
+        if (loading) return
+        try {
+            val (loadedPlaylist, loadedVideos) = api.loadPlaylist(playlistId)
+            playlist = loadedPlaylist
+            if (loadedVideos != videos) videos = loadedVideos
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Shown as it was
+        }
+    }
+
     fun setSubscribed(subscribed: Boolean, onMessage: (String) -> Unit) {
         scope.launch {
             try {
                 api.setPlaylistSubscribed(playlistId, subscribed)
                 playlist = playlist?.copy(subscribed = subscribed)
+                changes?.changed(Area.PLAYLISTS)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -109,14 +129,22 @@ class PlaylistModel(
 
     /** The first video not watched yet, to carry on with, or the first one. */
     val nextVideo: TaVideo?
-        get() = videos.firstOrNull { it.player?.watched != true } ?: videos.firstOrNull()
+        get() {
+            // With the marks made since the playlist was read
+            val marked = videos.map { changes?.apply(it) ?: it }
+            return marked.firstOrNull { it.player?.watched != true } ?: marked.firstOrNull()
+        }
 }
 
 @Composable
 fun PlaylistScreen(playlistId: String) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
-    val model = rememberPageModel("playlist") { scope -> PlaylistModel(app.api, scope, playlistId) }
+    val model =
+        rememberPageModel("playlist") { scope ->
+            PlaylistModel(app.api, scope, playlistId, app.changes)
+        }
+    FollowChanges("playlist", Area.PLAYLISTS, Area.VIDEOS) { model.refreshQuietly() }
     val canGoBack = LocalCanGoBack.current
     PageName(model.playlist?.name)
 

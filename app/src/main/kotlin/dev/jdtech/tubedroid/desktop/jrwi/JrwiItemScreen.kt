@@ -53,6 +53,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiPage
 import dev.jdtech.jellyfin.jrwi.JrwiPostFile
 import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.tubedroid.desktop.AppGraph
+import dev.jdtech.tubedroid.desktop.Area
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalDownload
@@ -335,6 +336,8 @@ class JrwiItemModel(
             try {
                 repository.setWatched(current, watched)
                 finished = watched
+                // Its YouTube copy in TubeArchivist is marked too
+                app.changes.changed(Area.JRWI, Area.VIDEOS, Area.CONTINUE)
                 if (watched) {
                     videoPosition = 0.0
                     audioPosition = 0.0

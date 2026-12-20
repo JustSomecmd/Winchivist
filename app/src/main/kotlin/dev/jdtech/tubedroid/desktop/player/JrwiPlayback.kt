@@ -729,6 +729,7 @@ private fun serverSource(app: AppGraph, request: PlayerRequest): PlaybackSource 
                     app.jellyfin,
                     app.pages,
                     app.progress,
+                    app.changes,
                 )
             if (linked) {
                 JrwiLinkedSource(plain, app.jrwi, resume) { play -> app.jrwi.matchYoutube(play.id) }

@@ -8,6 +8,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.jellyfin.tubearchivist.loadPlaylist
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.KeptPages
+import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.WatchHistory
 import dev.jdtech.tubedroid.desktop.coordinator.Links
@@ -262,6 +263,8 @@ internal class TaPlaybackSource(
     private val pages: KeptPages? = null,
     /** The media coordinator's side of progress, when one is set up. */
     private val sync: ProgressSync? = null,
+    /** Shows where it's got to, and that it's watched, on every page at once. */
+    private val changes: PageChanges? = null,
 ) : PlaybackSource {
     // This player's own ID, as its saves to the coordinator name it
     private val player = sync?.newPlayer()
@@ -404,6 +407,7 @@ internal class TaPlaybackSource(
     }
 
     override suspend fun progress(item: PlayItem, report: PlaybackReport) {
+        changes?.placed(item.id, report.seconds, finished = false)
         toCoordinator(item, report.seconds, report.duration, finished = null)
         if (writesHere()) {
             try {
@@ -474,6 +478,7 @@ internal class TaPlaybackSource(
     }
 
     override suspend fun ended(item: PlayItem) {
+        changes?.placed(item.id, null, finished = true)
         toCoordinator(item, 0.0, null, finished = true)
         if (writesHere()) {
             try {

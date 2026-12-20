@@ -145,7 +145,9 @@ fun VideoThumbnail(video: TaVideo, modifier: Modifier = Modifier) {
 
 /** What a video's thumbnail shows, inside a card's picture. */
 @Composable
-fun BoxScope.VideoThumbnailContent(video: TaVideo) {
+fun BoxScope.VideoThumbnailContent(shown: TaVideo) {
+    // A mark made since TubeArchivist's copy was read shows at once
+    val video = LocalApp.current.changes.apply(shown)
     TaImage(path = video.thumbUrl, modifier = Modifier.fillMaxSize())
     val player = video.player
     if (player != null && player.duration > 0) {

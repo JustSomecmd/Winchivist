@@ -21,8 +21,11 @@ import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.tubedroid.desktop.AppSettings
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -68,6 +71,8 @@ class PlaylistsModel(
     /** The media coordinator, told when Watch Later is made (contract v0.7). */
     private val coordinator: Coordinator? = null,
     private val settings: AppSettings? = null,
+    /** Tells every page of a change made here. */
+    private val changes: PageChanges? = null,
 ) {
     var tab by mutableStateOf(PlaylistsTab.ALL)
     var order by mutableStateOf(PlaylistOrder.of(settings?.playlistOrder))
@@ -106,6 +111,7 @@ class PlaylistsModel(
     fun subscribe(links: List<String>, onDone: (String) -> Unit) =
         run(onDone) {
             api.subscribeToPlaylists(links)
+            changes?.changed(Area.PLAYLISTS)
             "TubeArchivist is subscribing to the playlists"
         }
 
@@ -114,6 +120,7 @@ class PlaylistsModel(
             val made = api.createCustomPlaylist(name)
             lists.values.forEach { it.reload() }
             coordinator?.watchLaterChanged(made.name)
+            changes?.changed(Area.PLAYLISTS)
             "Made the playlist $name"
         }
 
@@ -138,8 +145,11 @@ fun PlaylistsScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("playlists") { scope ->
-            PlaylistsModel(app.api, scope, app.coordinator, app.settings)
+            PlaylistsModel(app.api, scope, app.coordinator, app.settings, app.changes)
         }
+    FollowChanges("playlists", Area.PLAYLISTS) {
+        model.lists.values.forEach { it.refreshQuietly() }
+    }
     var dialog by remember { mutableStateOf<PlaylistsDialog?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {

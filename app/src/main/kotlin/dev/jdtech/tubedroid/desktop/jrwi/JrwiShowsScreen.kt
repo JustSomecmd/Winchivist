@@ -71,6 +71,8 @@ import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiPage
 import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.tubedroid.desktop.AppGraph
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
@@ -215,6 +217,8 @@ fun JrwiShowsScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model = rememberPageModel("jrwi-shows") { scope -> JrwiShowsModel(app.jrwi, scope) }
+    // New posts change the counts and newest dates
+    FollowChanges("jrwi-shows", Area.JRWI) { app.jrwi.loadShows(fresh = true) }
     val shows = app.jrwi.shows
     // Each show's picture read again once a run, kept on this PC
     LaunchedEffect(shows) { app.jrwiLook.follow(shows) }

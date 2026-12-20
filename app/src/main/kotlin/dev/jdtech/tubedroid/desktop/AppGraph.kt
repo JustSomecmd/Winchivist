@@ -39,6 +39,7 @@ class AppGraph(val settings: AppSettings) {
     val links = Links(coordinator)
     /** What the coordinator and the archiver tell by themselves, once started by the app. */
     val live = LiveUpdates(this)
+    val changes = PageChanges()
     /** The coordinator's side of progress: saves, who writes them, and the comparison. */
     val progress = ProgressSync(coordinator, live, appDataFolder())
     val jellyfin = JellyfinClient(settings, links)

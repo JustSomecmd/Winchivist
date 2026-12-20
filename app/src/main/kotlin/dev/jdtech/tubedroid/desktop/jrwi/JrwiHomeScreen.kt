@@ -58,6 +58,8 @@ import dev.jdtech.jellyfin.jrwi.JrwiItem
 import dev.jdtech.jellyfin.jrwi.JrwiStatus
 import dev.jdtech.jellyfin.jrwi.JrwiUpNext
 import dev.jdtech.jellyfin.jrwi.JrwiUpdate
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
@@ -206,6 +208,9 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
         }
     }
 
+    /** Continue watching and Up next again, after a place or mark changed somewhere. */
+    fun refreshContinue() = loadContinue()
+
     // Continue watching and Up next, which an episode played to its end changes both of
     private fun loadContinue() {
         scope.launch {
@@ -306,6 +311,7 @@ fun JrwiHomeScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model = rememberPageModel("jrwi-home") { scope -> JrwiHomeModel(app.jrwi, scope) }
+    FollowChanges("jrwi-home", Area.JRWI) { model.refreshContinue() }
     LaunchedEffect(Unit) { model.onShown() }
     // New posts into the feed as the archiver saves them
     LaunchedEffect(Unit) { model.followNew(app.live) }

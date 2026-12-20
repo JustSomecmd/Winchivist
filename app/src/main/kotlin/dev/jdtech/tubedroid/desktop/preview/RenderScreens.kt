@@ -162,6 +162,7 @@ private fun render(args: Array<String>) {
         checkOfflineUse()
         checkRowsGoToTheirStart(graph)
         checkTabs()
+        checkPageChanges()
         checkCoordinator()
         checkCoordinatorNotices()
         checkLinks()

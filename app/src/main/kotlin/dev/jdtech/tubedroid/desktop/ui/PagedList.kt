@@ -61,8 +61,9 @@ class PagedList<T>(
 
     /**
      * Asks again for the pages shown, without showing that it does, and puts them in place only
-     * when something in them changed: for a list that changes on the server by other hands, such as
-     * TubeArchivist's download queue. Nothing happens while a page is loading.
+     * when something in them changed (an item added, taken out, or marked): for a list that changes
+     * on the server by other hands, such as TubeArchivist's download queue. Nothing happens while a
+     * page is loading.
      */
     suspend fun refreshQuietly() {
         if (loading || page == 0) return
@@ -81,7 +82,7 @@ class PagedList<T>(
         // A page was asked for meanwhile: what it brings is newer
         if (loading) return
         val shown = fresh.distinctBy(key)
-        if (shown.map(key) == items.map(key) && count == total) return
+        if (shown == items && count == total) return
         items = shown
         page = read
         endReached = !more

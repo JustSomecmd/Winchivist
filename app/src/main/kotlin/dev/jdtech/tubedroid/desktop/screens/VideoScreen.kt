@@ -54,11 +54,14 @@ import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.jellyfin.tubearchivist.TaComment
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.KeptPages
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
+import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
@@ -117,6 +120,8 @@ class VideoModel(
     private val jellyfin: JellyfinClient? = null,
     /** Seen across devices: opening the page marks the video seen (contract v0.12). */
     private val seen: SeenVideos? = null,
+    /** Tells every page of a change made here, and shows a mark at once. */
+    private val changes: PageChanges? = null,
 ) {
     var video by mutableStateOf<TaVideo?>(null)
         private set
@@ -232,6 +237,9 @@ class VideoModel(
     }
 
     fun setWatched(watched: Boolean, onMessage: (String) -> Unit) {
+        // Shown at once here and on every page: with the coordinator writing marks, TubeArchivist
+        // only has it a moment later, so reading it back now would still say the old one
+        changes?.marked(videoId, watched)
         scope.launch {
             try {
                 // The coordinator keeps the mark too, and writes it itself once it writes places
@@ -266,8 +274,21 @@ class VideoModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                changes?.unmarked(videoId)
                 onMessage(errorText(e))
             }
+        }
+    }
+
+    /** Reads the video again without showing that it does, after a change somewhere. */
+    suspend fun refreshQuietly() {
+        if (loading || deleted) return
+        var kept = false
+        val read = quietly { pages.video(videoId) { kept = true } } ?: return
+        video = read
+        fromThisPc = kept
+        if (customPlaylists != null) {
+            customPlaylists = quietly { api.getPlaylists(type = "custom").data } ?: customPlaylists
         }
     }
 
@@ -287,6 +308,7 @@ class VideoModel(
                 onMessage(
                     if (inPlaylist) "Added to ${playlist.name}" else "Taken out of ${playlist.name}"
                 )
+                changes?.changed(Area.PLAYLISTS)
                 coordinator?.watchLaterChanged(playlist.name)
             } catch (e: CancellationException) {
                 throw e
@@ -303,6 +325,7 @@ class VideoModel(
                 val withVideo = api.addToCustomPlaylist(created.id, videoId)
                 customPlaylists = customPlaylists.orEmpty() + withVideo
                 onMessage("Made ${created.name} and added the video")
+                changes?.changed(Area.PLAYLISTS)
                 coordinator?.watchLaterChanged(created.name)
             } catch (e: CancellationException) {
                 throw e
@@ -317,6 +340,7 @@ class VideoModel(
             try {
                 onMessage(api.runVideoAction(action, listOf(videoId)))
                 if (action == VideoAction.DELETE) deleted = true
+                changes?.changed(Area.VIDEOS, Area.CHANNELS, Area.PLAYLISTS)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -350,8 +374,10 @@ fun VideoScreen(videoId: String, playlistId: String?) {
                 app.coordinator,
                 app.jellyfin,
                 app.seen,
+                app.changes,
             )
         }
+    FollowChanges("video", Area.VIDEOS, Area.PLAYLISTS) { model.refreshQuietly() }
     val canGoBack = LocalCanGoBack.current
     PageName(model.video?.title)
 
@@ -419,7 +445,8 @@ fun VideoContent(model: VideoModel, video: TaVideo, onPlay: (fromStart: Boolean)
     var saveDialog by remember { mutableStateOf(false) }
     var descriptionExpanded by rememberSaveable { mutableStateOf(false) }
     val download = app.downloads.stateOf(video.youtubeId)
-    val player = video.player
+    // A mark made here shows at once, before TubeArchivist has it
+    val player = app.changes.apply(video).player
     val watched = player?.watched == true
     val position = player?.position?.takeIf { !watched && it > 5 }
 

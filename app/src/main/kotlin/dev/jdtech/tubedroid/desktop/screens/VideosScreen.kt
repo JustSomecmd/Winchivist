@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
+import dev.jdtech.tubedroid.desktop.Area
+import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
@@ -115,6 +117,7 @@ fun VideosScreen() {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val model = rememberPageModel("videos") { scope -> VideosModel(app.api, scope) }
+    FollowChanges("videos", Area.VIDEOS) { model.videos.refreshQuietly() }
     Column(modifier = Modifier.fillMaxSize()) {
         PageBar(
             title = "Videos",
