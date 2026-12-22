@@ -1054,7 +1054,7 @@ internal fun PlayerSettings(
                 SettingRow("Chapters", "${session.chapters.size}") { onPage(SettingsPage.CHAPTERS) }
             }
             HorizontalDivider()
-            ChoiceRow("Autoplay", settings.autoplay) { settings.autoplay = !settings.autoplay }
+            ChoiceRow("Autoplay", session.autoplay) { session.autoplay = !session.autoplay }
             ChoiceRow("Loop this video", session.loopVideo) {
                 session.changeLoopVideo(!session.loopVideo)
             }

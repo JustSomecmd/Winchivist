@@ -29,17 +29,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.toBitmap
+import dev.jdtech.jellyfin.jrwi.JrwiItem
+import dev.jdtech.jellyfin.tubearchivist.TaVideo
+import dev.jdtech.tubedroid.desktop.AppGraph
 import dev.jdtech.tubedroid.desktop.Kept
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalDownload
@@ -48,9 +55,11 @@ import dev.jdtech.tubedroid.desktop.Navigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiBar
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiImage
+import dev.jdtech.tubedroid.desktop.jrwi.JrwiLook
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiPage
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiShape
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiTheme
+import dev.jdtech.tubedroid.desktop.jrwi.ShowColours
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
@@ -66,8 +75,13 @@ import dev.jdtech.tubedroid.desktop.ui.TaImage
 import dev.jdtech.tubedroid.desktop.ui.Tooltip
 import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import dev.jdtech.tubedroid.desktop.ui.formatSize
+import dev.jdtech.tubedroid.desktop.ui.pictureFrom
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 // What Winchivist downloaded to this PC and keeps track of: a page for TubeArchivist's videos by
 // channel, and one for the archive's episodes by show, each with what's still on its way at the top
@@ -114,6 +128,8 @@ private class OpenSections {
 // TubeArchivist, read once while the page is, and nothing for one that can't be read
 private class SectionPictures {
     val pictures = mutableStateMapOf<String, String?>()
+    /** Each channel's colours, from its banner once it has loaded. */
+    val colours = mutableStateMapOf<String, ShowColours>()
 }
 
 @Composable
@@ -129,6 +145,7 @@ private fun OnThisPc(service: String) {
     val groups = remember(whole, archive) { grouped(whole, archive) }
     val sections = rememberPageModel("on-this-pc-open-$service") { OpenSections() }
     val pictures = rememberPageModel("on-this-pc-pictures-$service") { SectionPictures() }
+    val marks = rememberPageModel("on-this-pc-marks-$service") { scope -> TileMarks(app, scope) }
     LaunchedEffect(groups.map { it.id }) {
         groups
             .mapNotNull { it.id }
@@ -151,18 +168,14 @@ private fun OnThisPc(service: String) {
                     }
             }
     }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // How many cards the grid puts in a row, as its adaptive columns work it out
-        val columns =
-            ((maxWidth - PagePadding * 2 + Spacings.medium) / (CARD_MIN_WIDTH + Spacings.medium))
-                .toInt()
-                .coerceAtLeast(1)
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             state = grid,
-            columns = GridCells.Adaptive(minSize = CARD_MIN_WIDTH),
+            // Each channel or show one card, as many across as the window fits
+            columns = GridCells.Adaptive(minSize = GROUP_MIN_WIDTH),
             contentPadding = PaddingValues(PagePadding),
-            horizontalArrangement = Arrangement.spacedBy(Spacings.medium),
-            verticalArrangement = Arrangement.spacedBy(Spacings.medium),
+            horizontalArrangement = Arrangement.spacedBy(Spacings.large),
+            verticalArrangement = Arrangement.spacedBy(Spacings.large),
             modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "folder", span = { GridItemSpan(maxLineSpan) }) {
@@ -189,23 +202,17 @@ private fun OnThisPc(service: String) {
                     )
                 }
             }
-            // Each section folded to one row of its downloads until its heading is clicked
-            groups.forEach { group ->
-                val folds = group.items.size > columns
-                val open = folds && sections.open[group.name] == true
-                item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }) {
-                    GroupHeading(
-                        group = group,
-                        picture = group.id?.let { pictures.pictures[it] },
-                        archive = archive,
-                        folds = folds,
-                        open = open,
-                        onToggle = { sections.open[group.name] = !open },
-                        onOpenPage = { group.route?.let(navigator::open) },
-                    )
-                }
-                val shown = if (folds && !open) group.items.take(columns) else group.items
-                items(shown, key = { it.id }) { kept -> KeptCard(kept, archive) }
+            items(groups, key = { "group:" + it.name }) { group ->
+                GroupCard(
+                    group = group,
+                    picture = group.id?.let { pictures.pictures[it] },
+                    archive = archive,
+                    open = sections.open[group.name] == true,
+                    onToggle = { sections.open[group.name] = sections.open[group.name] != true },
+                    onOpenPage = { group.route?.let(navigator::open) },
+                    marks = marks,
+                    colours = pictures.colours,
+                )
             }
         }
         GridScrollbar(grid)
@@ -339,109 +346,223 @@ private fun RowButton(icon: String, label: String, onClick: () -> Unit) {
 }
 
 /**
- * A channel's or a show's heading over its downloads: a strip with its banner, darkened from the
- * left, its name, how many downloads and their size, a button to its page, and with [folds] a
- * chevron. A click on the strip opens the section to all its downloads or folds it to a row. With
- * no picture, the same on the page's own colour.
+ * A channel's or a show's downloads as one card, as the phone has them: its banner across the top
+ * with its name, how many downloads and their size and a button to its page, then its downloads as
+ * a grid of tiles. Closed, it shows [CLOSED_ROWS] rows and "N more"; a click on the banner or that
+ * line opens it. A channel's card takes its colour from its banner, a show's from the show's
+ * colours.
  */
 @Composable
-private fun GroupHeading(
+private fun GroupCard(
     group: KeptGroup,
     picture: String?,
     archive: Boolean,
-    folds: Boolean,
     open: Boolean,
     onToggle: () -> Unit,
     onOpenPage: () -> Unit,
+    marks: TileMarks,
+    colours: MutableMap<String, ShowColours>,
 ) {
+    val app = LocalApp.current
     val colors = MaterialTheme.colorScheme
+    val shape = if (archive) JrwiShape else RoundedCornerShape(14.dp)
+    val tint = group.id?.let { id -> if (archive) app.jrwiLook.coloursOf(id) else colours[id] }
+    val background = tint?.main ?: colors.surfaceContainer
+    val onCard = if (tint != null) Color.White else colors.onSurface
+    val muted = if (tint != null) Color.White.copy(alpha = 0.78f) else colors.onSurfaceVariant
+    val accent = tint?.accent ?: colors.primary
     val size = group.items.sumOf { it.size ?: 0L }
-    val shape = if (archive) JrwiShape else RoundedCornerShape(10.dp)
-    val onPicture = picture != null
-    val text = if (onPicture) Color.White else colors.onSurface
-    val muted = if (onPicture) Color.White.copy(alpha = 0.8f) else colors.onSurfaceVariant
-    Box(
-        modifier =
-            Modifier.padding(top = Spacings.medium)
-                .fillMaxWidth()
-                .height(HEADING_HEIGHT)
-                .clip(shape)
-                .background(colors.surfaceContainer)
-                .clickable(enabled = folds, onClick = onToggle)
-    ) {
-        if (picture != null) {
-            if (archive) {
-                JrwiImage(path = picture, modifier = Modifier.fillMaxSize())
-            } else {
-                TaImage(path = picture, modifier = Modifier.fillMaxSize())
+    Column(modifier = Modifier.fillMaxWidth().clip(shape).background(background)) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(BANNER_HEIGHT).clickable(onClick = onToggle)
+        ) {
+            if (picture != null) {
+                if (archive) {
+                    JrwiImage(path = picture, modifier = Modifier.fillMaxSize())
+                } else {
+                    BannerPicture(
+                        path = picture,
+                        onColours = { found -> group.id?.let { colours[it] = found } },
+                    )
+                }
+                // Into the card's own colour at the foot, and darker behind the name
+                Box(
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    1f to background.copy(alpha = 0.95f),
+                                )
+                            )
+                            .background(
+                                Brush.horizontalGradient(
+                                    0f to Color.Black.copy(alpha = 0.55f),
+                                    0.7f to Color.Transparent,
+                                )
+                            )
+                )
             }
-            Box(
+            Row(
+                verticalAlignment = Alignment.Bottom,
                 modifier =
                     Modifier.fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to Color.Black.copy(alpha = 0.85f),
-                                0.6f to Color.Black.copy(alpha = 0.35f),
-                                1f to Color.Black.copy(alpha = 0.15f),
-                            )
-                        )
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxSize().padding(horizontal = Spacings.large),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = group.name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${counted(group.items.size, "download")} · ${formatSize(size, true)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = muted,
-                )
-            }
-            if (group.route != null) {
-                TextButton(onClick = onOpenPage) {
-                    Text(if (archive) "Open show" else "Open channel", color = text)
+                        .padding(horizontal = Spacings.large, vertical = Spacings.medium),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (picture != null) Color.White else onCard,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text =
+                            "${counted(group.items.size, "download")} · ${formatSize(size, true)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (picture != null) Color.White.copy(alpha = 0.85f) else muted,
+                    )
                 }
-            }
-            if (folds) {
-                Tooltip(if (open) "Show one row" else "Show all ${group.items.size}") {
-                    IconButton(onClick = onToggle) {
-                        AppIcon(
-                            name = "ic_chevron_down",
-                            contentDescription = if (open) "Fold" else "Open",
-                            tint = text,
-                            modifier = Modifier.size(22.dp).rotate(if (open) 180f else 0f),
+                if (group.route != null) {
+                    TextButton(onClick = onOpenPage) {
+                        Text(
+                            if (archive) "Open show" else "Open channel",
+                            color = if (picture != null) Color.White else onCard,
                         )
                     }
+                }
+            }
+        }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(Spacings.medium)) {
+            val columns =
+                ((maxWidth + Spacings.medium) / (TILE_MIN_WIDTH + Spacings.medium))
+                    .toInt()
+                    .coerceAtLeast(2)
+            val closedCount = columns * CLOSED_ROWS
+            val shown = if (open) group.items else group.items.take(closedCount)
+            Column(verticalArrangement = Arrangement.spacedBy(Spacings.medium)) {
+                shown.chunked(columns).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacings.medium)) {
+                        row.forEach { kept ->
+                            Box(modifier = Modifier.weight(1f)) { KeptCard(kept, archive, marks) }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (group.items.size > closedCount) {
+                    Text(
+                        text = if (open) "Show fewer" else "${group.items.size - closedCount} more",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        modifier =
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onToggle)
+                                .padding(horizontal = Spacings.small, vertical = 4.dp),
+                    )
                 }
             }
         }
     }
 }
 
-/** How narrow a card can be: the grid fits as many as it can across. */
-private val CARD_MIN_WIDTH = 240.dp
-
-/** How tall a section's heading is. */
-private val HEADING_HEIGHT = 84.dp
-
-/** One download as a card: its picture and length, its name and its size. */
+/** A channel's banner from TubeArchivist, telling [onColours] the colours it gives the card. */
 @Composable
-private fun KeptCard(kept: Kept, archive: Boolean) {
+private fun BannerPicture(path: String, onColours: (ShowColours) -> Unit) {
+    val app = LocalApp.current
+    AsyncImage(
+        model = pictureFrom(app.api.mediaUrl(path)),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        onSuccess = { state ->
+            runCatching {
+                    JrwiLook.coloursFrom(state.result.image.toBitmap().asComposeImageBitmap())
+                }
+                .getOrNull()
+                ?.let(onColours)
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
+}
+
+/**
+ * Whether each download was watched and how far it got: TubeArchivist's video (with the marks made
+ * since) or the archive's item, read once a run each while the page shows, four at a time, from the
+ * copy kept with the download when the server can't be reached.
+ */
+private class TileMarks(private val app: AppGraph, private val scope: CoroutineScope) {
+    val videos = mutableStateMapOf<String, TaVideo>()
+    val items = mutableStateMapOf<String, JrwiItem>()
+    private val asked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val asking = Semaphore(AT_ONCE)
+
+    fun ask(kept: Kept) {
+        if (!asked.add(kept.id)) return
+        scope.launch {
+            asking.withPermit {
+                try {
+                    if (kept.service == Kept.JRWI) {
+                        val post = kept.episode?.post ?: return@withPermit
+                        items[kept.id] = app.pages.item(post)
+                    } else {
+                        videos[kept.id] = app.pages.video(kept.id)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // No marks on it
+                }
+            }
+        }
+    }
+
+    /** Whether it was watched, and how far through it is from 0 to 1 when it's started. */
+    fun markOf(kept: Kept): Pair<Boolean, Float?> {
+        videos[kept.id]?.let { read ->
+            val player = app.changes.apply(read).player ?: return false to null
+            return player.watched to player.progress?.let { (it / 100).toFloat() }
+        }
+        items[kept.id]?.let { item ->
+            val progress = app.jrwi.progressOf(item) ?: return false to null
+            val fraction =
+                progress.duration?.takeIf { it > 0 }?.let { (progress.position / it).toFloat() }
+            return progress.finished to fraction
+        }
+        return false to null
+    }
+
+    private companion object {
+        const val AT_ONCE = 4
+    }
+}
+
+/** How narrow a channel's or a show's card can be: the page fits as many as it can across. */
+private val GROUP_MIN_WIDTH = 560.dp
+
+/** How narrow a download's tile can be inside its card. */
+private val TILE_MIN_WIDTH = 170.dp
+
+/** How tall a card's banner is. */
+private val BANNER_HEIGHT = 112.dp
+
+/** How many rows of tiles a closed card shows. */
+private const val CLOSED_ROWS = 2
+
+/**
+ * One download as a tile: its picture with its size and length in the corner and a watched tick or
+ * how far it got, and its name under it.
+ */
+@Composable
+private fun KeptCard(kept: Kept, archive: Boolean, marks: TileMarks) {
+    LaunchedEffect(kept.id) { marks.ask(kept) }
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val folder = app.settings.downloadFolder
     MediaCard(
         title = kept.title,
-        subtitle = subtitleOf(kept, archive),
+        subtitle = numberOf(kept, archive),
         onClick = { navigator.open(kept.route) },
         onPlay = { play(kept, navigator) },
         actions =
@@ -459,19 +580,26 @@ private fun KeptCard(kept: Kept, archive: Boolean) {
             ),
         imageShape = if (archive) JrwiShape else CardShape,
     ) {
-        KeptPicture(kept, archive)
+        KeptPicture(kept, archive, marks.markOf(kept))
     }
 }
 
 @Composable
-private fun BoxScope.KeptPicture(kept: Kept, archive: Boolean) {
+private fun BoxScope.KeptPicture(kept: Kept, archive: Boolean, mark: Pair<Boolean, Float?>) {
     // The picture comes from the server that holds the file
     if (kept.service == Kept.JRWI) {
         JrwiImage(path = kept.picture, modifier = Modifier.fillMaxSize())
     } else {
         TaImage(path = kept.picture, modifier = Modifier.fillMaxSize())
     }
-    val length = kept.seconds?.takeIf { it > 0 }?.let { formatDuration(it) }
+    // Its size and length in the corner, as the phone's tiles have them
+    val length =
+        listOfNotNull(
+                kept.size?.takeIf { it > 0 }?.let { formatSize(it, true) },
+                kept.seconds?.takeIf { it > 0 }?.let { formatDuration(it) },
+            )
+            .joinToString(" · ")
+            .ifEmpty { null }
     if (archive) {
         // The archive's own label: what kind of version it is, in the mark for "on this PC"
         Row(
@@ -500,6 +628,40 @@ private fun BoxScope.KeptPicture(kept: Kept, archive: Boolean) {
             modifier = Modifier.align(Alignment.BottomEnd).padding(Spacings.small),
         )
     }
+    val (watched, progress) = mark
+    if (watched) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier =
+                Modifier.align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .clip(MaterialTheme.shapes.extraLarge)
+                    .background(MaterialTheme.colorScheme.primary),
+        ) {
+            AppIcon(
+                name = "ic_check",
+                contentDescription = "Watched",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    } else if (progress != null && progress > 0f) {
+        Box(
+            modifier =
+                Modifier.align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(Color.Black.copy(alpha = 0.4f))
+        ) {
+            Box(
+                modifier =
+                    Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .height(4.dp)
+                        .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
 }
 
 private fun play(kept: Kept, navigator: Navigator) {
@@ -512,8 +674,8 @@ private fun play(kept: Kept, navigator: Navigator) {
     }
 }
 
-private fun subtitleOf(kept: Kept, archive: Boolean): String {
-    val size = kept.size?.takeIf { it > 0 }?.let { formatSize(it, true) }
+// The episode's number under an archive tile; the size is on its picture
+private fun numberOf(kept: Kept, archive: Boolean): String? {
     val episode = kept.episode
     val number =
         when {
@@ -521,7 +683,7 @@ private fun subtitleOf(kept: Kept, archive: Boolean): String {
             episode.season != null -> "Season ${episode.season}, episode ${episode.episode}"
             else -> "Episode ${episode.episode}"
         }
-    return listOfNotNull(number, size).joinToString(" · ")
+    return number
 }
 
 private fun comingText(download: LocalDownload): String {

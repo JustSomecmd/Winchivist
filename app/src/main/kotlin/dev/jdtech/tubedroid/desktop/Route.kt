@@ -25,6 +25,9 @@ sealed interface Route {
 
     data object Stats : Route
 
+    /** What was played each day on every device, from the media coordinator. */
+    data object History : Route
+
     data object Queue : Route
 
     /** Every video TubeArchivist marks as removed from YouTube. */
@@ -148,6 +151,7 @@ enum class Section(val root: Route, val label: String, val icon: String, val gro
     FAVORITES(Route.JellyfinFavorites, "Favourites", "ic_heart", RailGroup.JELLYFIN),
     JELLYFIN_PLAYLISTS(Route.JellyfinPlaylists, "Playlists", "ic_list_video", RailGroup.JELLYFIN),
     DOWNLOADS(Route.Downloads, "Saved to this PC", "ic_download", RailGroup.END),
+    HISTORY(Route.History, "Watch history", "ic_clock", RailGroup.END),
     SEARCH(Route.Search, "Search", "ic_search", RailGroup.END),
     SETTINGS(Route.Settings, "Settings", "ic_settings", RailGroup.END),
 }

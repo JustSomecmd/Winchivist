@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.jdtech.jellyfin.coordinator.CoordinatorEventType
 import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
+import dev.jdtech.jellyfin.coordinator.CoordinatorProgress
+import dev.jdtech.jellyfin.coordinator.CoordinatorSessionVideo
 import dev.jdtech.jellyfin.coordinator.CoordinatorWatchLater
 import dev.jdtech.jellyfin.tubearchivist.TA_WATCH_LATER
 import dev.jdtech.jellyfin.tubearchivist.TaApi
@@ -343,10 +345,13 @@ class HomeModel(
                 val elsewhere = playedElsewhere(fromCoordinator)
                 fun playedAt(videoId: String): Long =
                     maxOf(history.lastPlayed(videoId) ?: 0L, elsewhere[videoId] ?: 0L)
-                // A playlist takes the place of its video
+                // A playlist takes the place of its video. The coordinator says each one's video
+                // to carry on with in one request (contract v0.18); only the playlists it couldn't
+                // say are asked of TubeArchivist
+                val told = withTimeoutOrNull(JELLYFIN_TIMEOUT_MS) { sessionVideos() }.orEmpty()
                 val playlists =
                     history.playlists.take(MAX_PLAYLISTS).mapNotNull { session ->
-                        resolvePlaylist(session)?.let {
+                        resolvePlaylist(session, told[session.playlistId])?.let {
                             it to maxOf(session.updatedAt, playedAt(session.videoId))
                         }
                     }
@@ -372,9 +377,7 @@ class HomeModel(
      * through Jellyfin, and this app tells Jellyfin when it plays one. Empty when neither answers
      * in time.
      */
-    private suspend fun playedElsewhere(
-        read: List<CoordinatorExtras.ContinueEntry>?
-    ): Map<String, Long> {
+    private suspend fun playedElsewhere(read: List<CoordinatorProgress>?): Map<String, Long> {
         // The coordinator knows only the saves sent to it since it keeps places, and not every
         // way the phone plays a video, so Jellyfin's dates stay, the later of the two winning.
         // Its list with the videos has the times already, so it isn't asked twice
@@ -409,7 +412,43 @@ class HomeModel(
      * The video a playlist is at, or the next one if that was watched. Forgets the playlist when it
      * was watched to the end or the video isn't in it anymore.
      */
-    private suspend fun resolvePlaylist(session: TaPlaylistSession): ContinueItem.Playlist? =
+    private suspend fun resolvePlaylist(
+        session: TaPlaylistSession,
+        told: CoordinatorSessionVideo?,
+    ): ContinueItem.Playlist? {
+        // The coordinator's word, when it's about the same place in the playlist
+        if (told != null && told.resolved && told.session.videoId == session.videoId) {
+            val video = told.video
+            if (told.gone || video == null) {
+                history.removePlaylist(session.playlistId)
+                return null
+            }
+            return ContinueItem.Playlist(
+                playlistId = session.playlistId,
+                name = told.playlist?.name?.takeIf { it.isNotBlank() } ?: session.playlistName,
+                video = video,
+                number = told.number ?: 1,
+                count = told.count ?: 1,
+                lastVideoId = session.videoId,
+            )
+        }
+        return askPlaylist(session)
+    }
+
+    /** Each playlist being watched with its video to carry on with, by the playlist's ID. */
+    private suspend fun sessionVideos(): Map<String, CoordinatorSessionVideo> {
+        val coordinator = coordinator ?: return emptyMap()
+        return try {
+            if (!coordinator.has(CoordinatorFeature.PLAYLIST_SESSION_VIDEOS)) return emptyMap()
+            coordinator.api.getPlaylistSessionVideos().associateBy { it.session.playlistId }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private suspend fun askPlaylist(session: TaPlaylistSession): ContinueItem.Playlist? =
         try {
             val playlist = api.getPlaylist(session.playlistId)
             val entries = playlist.entries.filter { it.downloaded }

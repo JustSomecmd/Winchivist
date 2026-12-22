@@ -437,6 +437,8 @@ private fun QueueContent(model: QueueModel) {
                     }
                 }
             }
+            // TubeArchivist's VPN, while the coordinator can switch it
+            item(key = "vpn") { VpnCard() }
             items(model.notifications, key = { "n" + it.id }) { notification ->
                 Surface(
                     shape = MaterialTheme.shapes.medium,

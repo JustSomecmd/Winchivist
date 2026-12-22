@@ -608,7 +608,10 @@ private fun CoordinatorForm(settings: AppSettings) {
             }
         }
     }
-    if (settings.isCoordinatorConfigured) SharedSettingsControls()
+    if (settings.isCoordinatorConfigured) {
+        WatchedRuleControls()
+        SharedSettingsControls()
+    }
 }
 
 /**
@@ -733,15 +736,27 @@ private fun DownloadSettings(settings: AppSettings) {
 private fun PlaybackSettings(settings: AppSettings) {
     SwitchRow(
         title = "Autoplay",
-        subtitle = "Plays the next video of a playlist, or the next episode, when one ends",
+        subtitle = "Play the next video when a TubeArchivist or Jellyfin video ends",
         checked = settings.autoplay,
         onChange = { settings.autoplay = it },
+    )
+    SwitchRow(
+        title = "Autoplay in JRWI",
+        subtitle = "Play the next episode when a JRWI episode ends, as video or audio",
+        checked = settings.autoplayJrwi,
+        onChange = { settings.autoplayJrwi = it },
+    )
+    SwitchRow(
+        title = "Offer to delete watched downloads",
+        subtitle = "When something downloaded on this PC ends, ask whether to delete its download",
+        checked = settings.offerDeleteDownloads,
+        onChange = { settings.offerDeleteDownloads = it },
     )
     ChoiceRow(
         title = "After a JRWI episode with a Rolled",
         subtitle =
             "When an episode ends that a Just Rolled With It is about, you're asked where to go " +
-                "next. With autoplay on, this plays if you don't choose within a few seconds",
+                "next. With Autoplay in JRWI on, this plays if you don't choose within a few seconds",
         options =
             listOf(
                 AppSettings.AFTER_ROLLED_ROLLED to "Just Rolled With It",
@@ -754,8 +769,8 @@ private fun PlaybackSettings(settings: AppSettings) {
         title = "After a Just Rolled With It",
         subtitle =
             "When a Just Rolled With It ends, you're asked whether to watch the next one or go " +
-                "on to the episode after those it's about. With autoplay on, this plays if you " +
-                "don't choose within a few seconds",
+                "on to the episode after those it's about. With Autoplay in JRWI on, this plays " +
+                "if you don't choose within a few seconds",
         options =
             listOf(
                 AppSettings.AFTER_ROLLED_ROLLED to "The next Just Rolled With It",

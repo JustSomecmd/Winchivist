@@ -50,7 +50,8 @@ class SharedSettingsSync(
         ACCENT("Accent colour", "The colour of buttons and highlights"),
         PLAYER(
             "Player",
-            "Seek steps, autoplay, coloured player buttons and chapter marks on the seek bar",
+            "Seek steps, autoplay, coloured player buttons, chapter marks on the seek bar and " +
+                "the question to delete a watched download",
         ),
         LANGUAGES(
             "Languages and skipping",
@@ -97,6 +98,20 @@ class SharedSettingsSync(
                 "autoplay",
                 { JsonPrimitive(it.autoplay) },
                 { s, v -> SharedSettings.boolean(v)?.also { s.autoplay = it } != null },
+            ),
+            Shared(
+                SharedSettings.AUTOPLAY_JRWI,
+                Group.PLAYER,
+                "autoplay_jrwi",
+                { JsonPrimitive(it.autoplayJrwi) },
+                { s, v -> SharedSettings.boolean(v)?.also { s.autoplayJrwi = it } != null },
+            ),
+            Shared(
+                SharedSettings.OFFER_DELETE_DOWNLOADS,
+                Group.PLAYER,
+                "offer_delete_downloads",
+                { JsonPrimitive(it.offerDeleteDownloads) },
+                { s, v -> SharedSettings.boolean(v)?.also { s.offerDeleteDownloads = it } != null },
             ),
             Shared(
                 SharedSettings.ACCENT_CONTROLS,

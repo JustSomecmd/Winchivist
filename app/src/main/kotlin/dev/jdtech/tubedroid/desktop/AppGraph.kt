@@ -34,12 +34,13 @@ class AppGraph(val settings: AppSettings) {
     /** The media coordinator, when one is set up in Settings. */
     val coordinator = Coordinator(settings.coordinator)
     /** The coordinator's newest parts, until the shared library reads them. */
-    val coordinatorExtras = CoordinatorExtras(settings.coordinator, coordinator)
+    val coordinatorExtras = CoordinatorExtras(coordinator)
     /** The coordinator's link table, asked in place of Winchivist's own lookups where it can be. */
     val links = Links(coordinator)
     /** What the coordinator and the archiver tell by themselves, once started by the app. */
     val live = LiveUpdates(this)
     val changes = PageChanges()
+    val deleteOffers = DeleteOffers(this)
     /** The coordinator's side of progress: saves, who writes them, and the comparison. */
     val progress = ProgressSync(coordinator, live, appDataFolder())
     val jellyfin = JellyfinClient(settings, links)

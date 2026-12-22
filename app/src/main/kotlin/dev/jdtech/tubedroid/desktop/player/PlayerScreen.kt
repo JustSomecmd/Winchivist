@@ -45,6 +45,7 @@ import androidx.compose.ui.window.WindowPlacement
 import com.sun.jna.Native
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.tubedroid.desktop.AppSettings
+import dev.jdtech.tubedroid.desktop.DeleteOffers
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalAppWindow
 import dev.jdtech.tubedroid.desktop.LocalNavigator
@@ -123,10 +124,22 @@ internal class PlayerSession(
     private val scope: CoroutineScope,
     /** Plays the sound alone, in the audio player. */
     val audio: Boolean = false,
+    /** Asks whether to delete a download once it's watched. */
+    private val offers: DeleteOffers? = null,
 ) {
     var player by mutableStateOf<MpvPlayer?>(null)
     var item by mutableStateOf<PlayItem?>(null)
         private set
+
+    /**
+     * Whether what plays goes on to the next by itself: a JRWI episode, as video or audio and
+     * through its TubeArchivist copy too, follows Autoplay in JRWI, and the rest Autoplay.
+     */
+    var autoplay: Boolean
+        get() = if (item?.jrwi != null) settings.autoplayJrwi else settings.autoplay
+        set(value) {
+            if (item?.jrwi != null) settings.autoplayJrwi = value else settings.autoplay = value
+        }
 
     /** The title of what plays next, if anything does, and its picture where it has one. */
     var upNext by mutableStateOf<String?>(null)
@@ -243,6 +256,8 @@ internal class PlayerSession(
         stopChoosing()
         // Its play session ends here, rather than being left for Jellyfin to end without a place
         stopSession(position)
+        // Left for another: the question of deleting its download, once it counts as watched
+        offers?.left(current, position, duration)
         scope.launch {
             try {
                 source.handOff(current, picked)?.let {
@@ -278,7 +293,7 @@ internal class PlayerSession(
     // default of Settings once the time runs out, counted in real time whatever the speed
     private fun askWhereNext() {
         choosing = true
-        if (!settings.autoplay) return
+        if (!autoplay) return
         val current = item
         choiceCountdown = scope.launch {
             for (left in CHOICE_SECONDS downTo 1) {
@@ -297,7 +312,7 @@ internal class PlayerSession(
             upNext != null &&
                 // "Where to next?" comes in its place
                 afterChoice == null &&
-                settings.autoplay &&
+                autoplay &&
                 !loopVideo &&
                 !upNextCancelled &&
                 sleep?.atEnd != true &&
@@ -684,6 +699,8 @@ internal class PlayerSession(
         if (current.id == videoId) return
         // Its play session ends here, rather than being left for Jellyfin to end without a place
         stopSession(position)
+        // Left for another: the question of deleting its download, once it counts as watched
+        offers?.left(current, position, duration)
         scope.launch {
             try {
                 val picked = source.playlistItem(videoId) ?: return@launch
@@ -1027,6 +1044,7 @@ internal class PlayerSession(
         val length = duration.takeIf { it > 0 } ?: position
         stopSession(length)
         backgroundScope.launch { runCatching { source.ended(current) } }
+        offers?.ended(current)
         if (sleep?.atEnd == true) {
             // The sleep timer was for the end of this one, so nothing follows it
             sleep = null
@@ -1038,7 +1056,7 @@ internal class PlayerSession(
             askWhereNext()
             return
         }
-        if (settings.autoplay && upNext != null && !upNextCancelled) {
+        if (autoplay && upNext != null && !upNextCancelled) {
             scope.launch {
                 delay(1500)
                 if (ended && item == current) playNext()
@@ -1050,6 +1068,8 @@ internal class PlayerSession(
         val current = item ?: return
         // Its play session ends here, rather than being left for Jellyfin to end without a place
         stopSession(position)
+        // Left for another: the question of deleting its download, once it counts as watched
+        offers?.left(current, position, duration)
         scope.launch {
             try {
                 source.handOff(current, null)?.let {
@@ -1174,6 +1194,7 @@ internal class PlayerSession(
         if (last != null && current != null) {
             val report = report(last, paused = true)
             backgroundScope.launch { runCatching { source.stopped(current, report) } }
+            offers?.left(current, last, duration)
         }
         player.destroy()
     }
@@ -1265,7 +1286,14 @@ internal fun PlayerScreen(
     val appWindow = LocalAppWindow.current
     val scope = rememberCoroutineScope()
     val session =
-        remember(request) { PlayerSession(playbackSource(app, request), app.settings, scope) }
+        remember(request) {
+            PlayerSession(
+                playbackSource(app, request),
+                app.settings,
+                scope,
+                offers = app.deleteOffers,
+            )
+        }
     val close by rememberUpdatedState(onClose)
     val small by rememberUpdatedState(mini)
     val grow by rememberUpdatedState(onFull)

@@ -624,7 +624,7 @@ private fun AudioControls(audio: AudioPlayer, session: PlayerSession, look: Audi
                 when {
                     session.sleep?.atEnd == true -> "Stops at the end"
                     session.loopVideo -> "Starts over at the end"
-                    next != null && app.settings.autoplay -> "Next: $next"
+                    next != null && session.autoplay -> "Next: $next"
                     else -> ""
                 },
             style = MaterialTheme.typography.bodySmall,

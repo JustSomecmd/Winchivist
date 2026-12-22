@@ -24,11 +24,13 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +43,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.jellyfin.tubearchivist.TaChannelNav
@@ -55,6 +58,8 @@ import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
+import dev.jdtech.tubedroid.desktop.coordinator.isYoutubeId
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
@@ -91,7 +96,10 @@ import dev.jdtech.tubedroid.desktop.ui.openInBrowser
 import dev.jdtech.tubedroid.desktop.ui.rememberLinkedText
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -130,6 +138,8 @@ class ChannelModel(
     val channelId: String,
     /** Tells every page of a change made here. */
     private val changes: PageChanges? = null,
+    /** The media coordinator, which lists every video of the channel in one request (v0.17). */
+    private val coordinator: Coordinator? = null,
 ) {
     var channel by mutableStateOf<TaChannel?>(null)
         private set
@@ -152,6 +162,76 @@ class ChannelModel(
     var tab by mutableStateOf(ChannelTab.VIDEOS)
     var onServer by mutableStateOf(false)
     var selected by mutableStateOf<Set<String>>(emptySet())
+
+    /** Every video of the channel is being found, for Select all. */
+    var selectingAll by mutableStateOf(false)
+        private set
+
+    // How many videos the channel had when every one was picked, for Select none
+    private var everyCount by mutableStateOf<Int?>(null)
+    private var selectJob: Job? = null
+
+    /** Whether every video of the channel is picked, not only those loaded so far. */
+    val allSelected: Boolean
+        get() = everyCount?.let { selected.size >= it } == true
+
+    /**
+     * Picks every video the channel has: the coordinator's list when it has read TubeArchivist
+     * whole, with the videos loaded here added, else TubeArchivist's pages, four at a time.
+     */
+    fun selectAll(onMessage: (String) -> Unit) {
+        selectJob?.cancel()
+        selectJob = scope.launch {
+            selectingAll = true
+            try {
+                val every = everyVideoId() + serverVideos.items.map { it.youtubeId }
+                selected = every.toSet()
+                everyCount = selected.size
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onMessage(errorText(e))
+            } finally {
+                selectingAll = false
+            }
+        }
+    }
+
+    fun cancelSelectAll() {
+        selectJob?.cancel()
+        selectingAll = false
+    }
+
+    fun selectNone() {
+        selected = emptySet()
+        everyCount = null
+    }
+
+    private suspend fun everyVideoId(): List<String> {
+        val told =
+            try {
+                if (coordinator?.has(CoordinatorFeature.CHANNEL_VIDEOS) == true) {
+                    coordinator.api.getChannelVideos(channelId).takeIf { it.indexed != null }
+                } else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        if (told != null) return told.youtubeIds.filter { isYoutubeId(it) }
+        val first = pageOfVideos(1)
+        val last = first.paginate?.lastPage ?: 1
+        val rest = coroutineScope {
+            (2..last).chunked(PAGES_AT_ONCE).flatMap { pages ->
+                pages.map { page -> async { pageOfVideos(page).data } }.awaitAll().flatten()
+            }
+        }
+        return (first.data + rest).map { it.youtubeId }
+    }
+
+    private suspend fun pageOfVideos(page: Int) =
+        api.getVideos(page = page, channel = channelId, sort = "published", order = "desc")
+
     var working by mutableStateOf(false)
         private set
 
@@ -327,6 +407,7 @@ class ChannelModel(
 
     fun runOnSelected(action: VideoAction, onMessage: (String) -> Unit) {
         val ids = selected.toList()
+        everyCount = null
         if (ids.isEmpty()) return
         working = true
         scope.launch {
@@ -356,7 +437,7 @@ fun ChannelScreen(channelId: String) {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("channel") { scope ->
-            ChannelModel(app.api, scope, channelId, app.changes)
+            ChannelModel(app.api, scope, channelId, app.changes, app.coordinator)
         }
     FollowChanges("channel", Area.VIDEOS, Area.CHANNELS, Area.PLAYLISTS) { model.refreshQuietly() }
     val canGoBack = LocalCanGoBack.current
@@ -626,6 +707,22 @@ private fun ChannelServerSide(model: ChannelModel, channel: TaChannel) {
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
+                    when {
+                        model.selectingAll -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text("Selecting all…", style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = model::cancelSelectAll) { Text("Cancel") }
+                        }
+                        model.allSelected ->
+                            TextButton(onClick = model::selectNone) { Text("Select none") }
+                        else ->
+                            TextButton(onClick = { model.selectAll(navigator::message) }) {
+                                Text("Select all")
+                            }
+                    }
                     VideoAction.entries.forEach { action ->
                         OutlinedButton(
                             onClick = { confirm = action },
@@ -688,3 +785,6 @@ fun OpenInWebButton(path: String) {
         onClick = { api.mediaUrl(path)?.let(::openInBrowser) },
     )
 }
+
+// TubeArchivist pages asked at once for Select all
+private const val PAGES_AT_ONCE = 4

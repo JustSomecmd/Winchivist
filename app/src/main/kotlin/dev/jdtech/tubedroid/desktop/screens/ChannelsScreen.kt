@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorChannelSize
+import dev.jdtech.jellyfin.coordinator.CoordinatorChannelSizes
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaChannel
 import dev.jdtech.tubedroid.desktop.AppSettings
@@ -111,7 +113,7 @@ class ChannelsModel(
         private set
 
     /** Each channel's size on the server and videos, from the coordinator, by channel ID. */
-    var sizes by mutableStateOf<Map<String, CoordinatorExtras.ChannelSize>>(emptyMap())
+    var sizes by mutableStateOf<Map<String, CoordinatorChannelSize>>(emptyMap())
         private set
 
     /** Whether the coordinator can say the channels' sizes, so they can be ordered by size. */
@@ -230,7 +232,7 @@ class ChannelsModel(
      * The coordinator's list of every channel (contract v0.10 and v0.14), kept as the sizes, the
      * newest downloads and the subscribers it knows. One request for every channel.
      */
-    private suspend fun readSizesNow(): CoordinatorExtras.ChannelSizes? {
+    private suspend fun readSizesNow(): CoordinatorChannelSizes? {
         val read = extras?.let { quietly { it.channelSizes() } }
         hasSizes = read != null
         if (read != null) {

@@ -24,8 +24,27 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
     var downloadFolder: String by
         stored<String>("download_folder", File(System.getProperty("user.home"), "Downloads").path)
 
-    /** Whether the next video of a playlist plays when one ends. */
+    /** Whether the next video plays when a TubeArchivist or Jellyfin video ends. */
     var autoplay: Boolean by storedBoolean("autoplay", true)
+
+    // Unset until first changed here or taken from the coordinator, following [autoplay] till then
+    private var autoplayJrwiText: String? by stored<String?>("autoplay_jrwi", null)
+
+    /**
+     * Whether the next episode plays when a JRWI episode ends, as video or audio, kept apart from
+     * [autoplay]. It takes [autoplay]'s value until it's set.
+     */
+    var autoplayJrwi: Boolean
+        get() = autoplayJrwiText?.toBooleanStrictOrNull() ?: autoplay
+        set(value) {
+            autoplayJrwiText = value.toString()
+        }
+
+    /**
+     * Whether to ask, when a video or episode that's downloaded on this PC ends, if its download
+     * should be deleted.
+     */
+    var offerDeleteDownloads: Boolean by storedBoolean("offer_delete_downloads", true)
 
     /**
      * What plays after a JRWI episode that a Just Rolled With It is about, when nothing's chosen in

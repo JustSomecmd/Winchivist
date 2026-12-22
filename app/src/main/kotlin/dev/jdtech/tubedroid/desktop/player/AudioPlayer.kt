@@ -82,7 +82,13 @@ class AudioPlayer(private val app: AppGraph) {
         val lib = MpvLoader.load()
         val running = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
         val session =
-            PlayerSession(playbackSource(app, request), app.settings, running, audio = true)
+            PlayerSession(
+                playbackSource(app, request),
+                app.settings,
+                running,
+                audio = true,
+                offers = app.deleteOffers,
+            )
         this.running = running
         this.request = request
         this.session = session
@@ -135,7 +141,13 @@ class AudioPlayer(private val app: AppGraph) {
         close()
         val running = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
         val session =
-            PlayerSession(playbackSource(app, request), app.settings, running, audio = true)
+            PlayerSession(
+                playbackSource(app, request),
+                app.settings,
+                running,
+                audio = true,
+                offers = app.deleteOffers,
+            )
         session.load()
         session.showForPreview(
             position,

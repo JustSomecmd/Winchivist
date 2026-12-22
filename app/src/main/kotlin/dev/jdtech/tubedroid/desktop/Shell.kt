@@ -87,6 +87,7 @@ import dev.jdtech.tubedroid.desktop.player.PlayerSession
 import dev.jdtech.tubedroid.desktop.screens.ChannelScreen
 import dev.jdtech.tubedroid.desktop.screens.ChannelsScreen
 import dev.jdtech.tubedroid.desktop.screens.DownloadsScreen
+import dev.jdtech.tubedroid.desktop.screens.HistoryScreen
 import dev.jdtech.tubedroid.desktop.screens.HomeScreen
 import dev.jdtech.tubedroid.desktop.screens.JrwiOnThisPcScreen
 import dev.jdtech.tubedroid.desktop.screens.OnThisPcScreen
@@ -435,6 +436,12 @@ fun TabsContent(tabs: Tabs) {
                                     }
                                 }
                             }
+                            // A watched download: delete it? At the bottom left, as the mini
+                            // player and the compute box have the right
+                            DeleteOfferCard(
+                                modifier =
+                                    Modifier.align(Alignment.BottomStart).padding(Spacings.default)
+                            )
                             if (request == null) {
                                 ComputeAskCard(
                                     modifier =
@@ -540,6 +547,8 @@ private fun availableSections(shell: Shell): List<Section> {
             RailGroup.END ->
                 when (section) {
                     Section.DOWNLOADS -> downloads
+                    // Kept by the media coordinator
+                    Section.HISTORY -> app.settings.isCoordinatorConfigured
                     Section.SEARCH -> tubeArchivist || jrwi || jellyfin
                     else -> true
                 }
@@ -816,6 +825,7 @@ private fun PageContent(route: Route) {
         Route.JrwiOnThisPc -> JrwiOnThisPcScreen()
         Route.Search -> SearchScreen(start = null)
         Route.Stats -> StatsScreen()
+        Route.History -> HistoryScreen()
         Route.Queue -> QueueScreen()
         Route.Removed -> RemovedScreen()
         Route.JellyfinHome -> JellyfinHomeScreen()

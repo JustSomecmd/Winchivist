@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.jdtech.jellyfin.coordinator.CoordinatorFeature
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiAuthor
 import dev.jdtech.jellyfin.jrwi.JrwiBadge
@@ -58,6 +59,7 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
+import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.isYoutubeId
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.HEADER_HEIGHT
@@ -77,8 +79,16 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 // The pieces the JRWI pages are made of, in the archiver's look: its pictures, the labels on them,
 // cards, tags and pills, comments as the site shows them, and the pages' header
@@ -298,7 +308,7 @@ fun BoxScope.JrwiPlayedBar(fraction: Float) {
 /**
  * An item's picture: TubeArchivist's full-size one for an episode whose video is its YouTube upload
  * and that TubeArchivist has (with its size, or handed over), else the archive's card-sized one,
- * which shows meanwhile and without TubeArchivist. Asked of TubeArchivist once per video a run.
+ * which shows meanwhile and without TubeArchivist. Found once per video a run.
  */
 @Composable
 fun JrwiItemPicture(
@@ -315,7 +325,9 @@ fun JrwiItemPicture(
     // Held per video, so a card shown for another episode doesn't keep this one's picture
     var taPath by remember(youtubeId) { mutableStateOf(youtubeId?.let { TaThumbnails.known[it] }) }
     LaunchedEffect(youtubeId) {
-        if (youtubeId != null && taPath == null) taPath = TaThumbnails.find(app.api, youtubeId)
+        if (youtubeId != null && taPath == null) {
+            taPath = TaThumbnails.find(app.api, app.coordinator, youtubeId)
+        }
     }
     val path = taPath
     if (path != null) {
@@ -325,27 +337,98 @@ fun JrwiItemPicture(
     }
 }
 
-/** TubeArchivist's pictures of YouTube uploads the archive links to, found once a run. */
+/**
+ * TubeArchivist's pictures of YouTube uploads the archive links to, found once a run. Cards that
+ * ask within 60 ms of each other go to the coordinator together, in one `POST /api/links` (its
+ * `thumb_url`, contract v0.18); TubeArchivist is asked only for those the coordinator doesn't know,
+ * four at a time.
+ */
 private object TaThumbnails {
     val known = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val waiting = mutableMapOf<String, CompletableDeferred<String?>>()
+    private val askTa = Semaphore(TA_AT_ONCE)
+    private var batch: Job? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    suspend fun find(api: TaApi, youtubeId: String): String? {
+    suspend fun find(api: TaApi, coordinator: Coordinator, youtubeId: String): String? {
         known[youtubeId]?.let {
             return it
         }
         if (youtubeId in missing) return null
-        return try {
-            withContext(Dispatchers.IO) { api.getVideo(youtubeId).thumbUrl }
-                ?.also { known[youtubeId] = it }
-                .also { if (it == null) missing += youtubeId }
+        val answer =
+            synchronized(this) {
+                waiting
+                    .getOrPut(youtubeId) { CompletableDeferred() }
+                    .also {
+                        if (batch?.isActive != true) batch = scope.launch { ask(api, coordinator) }
+                    }
+            }
+        return answer.await()
+    }
+
+    private suspend fun ask(api: TaApi, coordinator: Coordinator) {
+        delay(GATHER_MS)
+        // Cards that ask from here on start the next batch
+        val asked =
+            synchronized(this) {
+                batch = null
+                waiting.toMap().also { waiting.clear() }
+            }
+        val told = fromCoordinator(coordinator, asked.keys.toList())
+        coroutineScope {
+            asked.forEach { (id, answer) ->
+                launch {
+                    val path = told[id] ?: askPermit { fromTubeArchivist(api, id) }
+                    if (path != null) known[id] = path else missing += id
+                    answer.complete(path)
+                }
+            }
+        }
+    }
+
+    // The coordinator's thumbnails of the asked videos it knows, by YouTube ID
+    private suspend fun fromCoordinator(
+        coordinator: Coordinator,
+        ids: List<String>,
+    ): Map<String, String> =
+        try {
+            if (ids.isEmpty() || !coordinator.has(CoordinatorFeature.LINKS)) emptyMap()
+            else
+                coordinator.api
+                    .getLinks(youtubeIds = ids)
+                    .links
+                    .mapNotNull { link ->
+                        val id = link.youtubeId ?: return@mapNotNull null
+                        // Only a path on TubeArchivist's own address, fetched with its token there
+                        val path =
+                            link.tubearchivist?.thumbUrl?.takeIf { isServerPath(it) }
+                                ?: return@mapNotNull null
+                        id to path
+                    }
+                    .toMap()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            missing += youtubeId
+            emptyMap()
+        }
+
+    private suspend fun fromTubeArchivist(api: TaApi, youtubeId: String): String? =
+        try {
+            api.getVideo(youtubeId).thumbUrl
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             null
         }
-    }
+
+    private suspend fun <T> askPermit(block: suspend () -> T): T = askTa.withPermit { block() }
+
+    private fun isServerPath(path: String): Boolean =
+        path.startsWith("/") && !path.startsWith("//") && "://" !in path && '\\' !in path
+
+    private const val GATHER_MS = 60L
+    private const val TA_AT_ONCE = 4
 }
 
 /**
