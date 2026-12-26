@@ -302,7 +302,8 @@ private fun archiveAnswer(method: String, path: String, body: String): Pair<Stri
                     """"updated_at":"2026-11-27T12:00:00+00:00"}"""
             }
             "/files/posts/$AUDIO_POST/audio.mp3" -> return "audio/mpeg" to ByteArray(2048) { 3 }
-            "/files/posts/$EPISODE/thumbnail.webp" -> return "image/webp" to madeUpPicture(WEBP_START)
+            "/files/posts/$EPISODE/thumbnail.webp" ->
+                return "image/webp" to madeUpPicture(WEBP_START)
             else -> return null
         }
     return JSON to text.toByteArray()
