@@ -106,6 +106,7 @@ fun main(args: Array<String>) {
     graph.jrwiLook.start(graph.live.coordinatorEvents)
     graph.seen.start(graph.live.coordinatorEvents)
     graph.changes.start(graph.live)
+    graph.playlists.start(graph.live)
 
     application {
         val windowState = rememberWindowState(width = 1360.dp, height = 860.dp)

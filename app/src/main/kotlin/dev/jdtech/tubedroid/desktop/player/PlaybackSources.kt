@@ -9,6 +9,7 @@ import dev.jdtech.jellyfin.tubearchivist.loadPlaylist
 import dev.jdtech.tubedroid.desktop.AppSettings
 import dev.jdtech.tubedroid.desktop.KeptPages
 import dev.jdtech.tubedroid.desktop.PageChanges
+import dev.jdtech.tubedroid.desktop.Playlists
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.WatchHistory
 import dev.jdtech.tubedroid.desktop.coordinator.Links
@@ -48,6 +49,11 @@ sealed interface PlayerRequest {
         val playlistId: String? = null,
         override val fromStart: Boolean = false,
         override val startSeconds: Double? = null,
+        /**
+         * The playlist's videos in the order to play them, as sorted or shuffled on its page; null
+         * for the playlist's own order.
+         */
+        val order: List<String>? = null,
     ) : PlayerRequest
 
     /** A movie or episode on Jellyfin. Episodes go on to the next one. */
@@ -265,6 +271,8 @@ internal class TaPlaybackSource(
     private val sync: ProgressSync? = null,
     /** Shows where it's got to, and that it's watched, on every page at once. */
     private val changes: PageChanges? = null,
+    /** Reads playlists through the coordinator when it can. */
+    private val playlists: Playlists? = null,
 ) : PlaybackSource {
     // This player's own ID, as its saves to the coordinator name it
     private val player = sync?.newPlayer()
@@ -291,9 +299,20 @@ internal class TaPlaybackSource(
 
     override suspend fun refreshPlaylist() {
         val playlistId = request.playlistId ?: return
-        val (loaded, videos) = api.loadPlaylist(playlistId)
+        val (loaded, videos) = loadPlaylist(playlistId)
         name = loaded.name
-        if (videos.isNotEmpty()) playlist = videos
+        if (videos.isNotEmpty()) playlist = inOrder(videos)
+    }
+
+    // Through the coordinator when it can, in one request
+    private suspend fun loadPlaylist(playlistId: String) =
+        playlists?.load(playlistId) ?: api.loadPlaylist(playlistId)
+
+    /** The playlist's videos in the order its page asked for; any it didn't know of after. */
+    private fun inOrder(videos: List<TaVideo>): List<TaVideo> {
+        val order = request.order ?: return videos
+        val place = order.withIndex().associate { (i, id) -> id to i }
+        return videos.sortedBy { place[it.youtubeId] ?: Int.MAX_VALUE }
     }
 
     override suspend fun playlistItem(videoId: String): PlayItem? {
@@ -311,11 +330,11 @@ internal class TaPlaybackSource(
         sync?.coordinatorWrites(fresh = true)
         val video = video(request.videoId)
         request.playlistId?.let { id ->
-            runCatching { api.loadPlaylist(id) }
+            runCatching { loadPlaylist(id) }
                 .getOrNull()
                 ?.let { (loaded, videos) ->
                     name = loaded.name
-                    playlist = videos
+                    playlist = inOrder(videos)
                 }
         }
         val item = video.toPlayItem(fromStart = request.fromStart)

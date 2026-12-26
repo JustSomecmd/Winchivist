@@ -188,7 +188,11 @@ class LiveUpdates(private val app: AppGraph) {
     private suspend fun followArchiver() {
         app.jrwi.api.follow().collect { update ->
             when (update) {
-                is JrwiUpdate.Ready -> archiverHeld.value = true
+                is JrwiUpdate.Ready -> {
+                    // The archive's back: what was played meanwhile goes before anything's read
+                    app.jrwi.sendHeldFirst()
+                    archiverHeld.value = true
+                }
                 is JrwiUpdate.Status -> {
                     archiverHeld.value = true
                     status.value = update.status

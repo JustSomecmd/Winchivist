@@ -122,7 +122,9 @@ fun saveJrwiFileAndSay(app: AppGraph, navigator: Navigator, name: String, addres
 /**
  * Fetches a file of the archive into a folder of the app's own and opens it with the program
  * Windows opens such files with. The other program gets the file itself, never the archiver's
- * token.
+ * token. Only documents, pictures, sound, video and archives are opened: a file Windows would run
+ * (a program, a script, a shortcut, an installer) is shown in its folder instead, as a post's file
+ * can be anything.
  */
 suspend fun openJrwiFileElsewhere(app: AppGraph, name: String, address: String) {
     val file =
@@ -145,8 +147,58 @@ suspend fun openJrwiFileElsewhere(app: AppGraph, name: String, address: String) 
             }
             target
         }
-    withContext(Dispatchers.IO) { java.awt.Desktop.getDesktop().open(file) }
+    withContext(Dispatchers.IO) {
+        val desktop = java.awt.Desktop.getDesktop()
+        if (isSafeToOpen(file.name)) desktop.open(file) else file.parentFile?.let(desktop::open)
+    }
 }
+
+/** Whether a file of this kind only opens in a program for looking at or playing it. */
+fun isSafeToOpen(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase() in SAFE_TO_OPEN
+
+private val SAFE_TO_OPEN =
+    setOf(
+        // Documents
+        "pdf",
+        "txt",
+        "md",
+        "rtf",
+        "odt",
+        "ods",
+        "csv",
+        "epub",
+        // Pictures
+        "jpg",
+        "jpeg",
+        "png",
+        "gif",
+        "webp",
+        "bmp",
+        "tif",
+        "tiff",
+        "heic",
+        "avif",
+        "svg",
+        // Sound and video
+        "mp3",
+        "m4a",
+        "aac",
+        "flac",
+        "wav",
+        "ogg",
+        "opus",
+        "mp4",
+        "m4v",
+        "mkv",
+        "webm",
+        "mov",
+        "avi",
+        // Archives, which open in Explorer or an archive program without running anything
+        "zip",
+        "7z",
+        "rar",
+    )
 
 /** A name for a post's picture when saved: its post's ID and its own name, such as 290-01.webp. */
 fun pictureSaveName(path: String): String {

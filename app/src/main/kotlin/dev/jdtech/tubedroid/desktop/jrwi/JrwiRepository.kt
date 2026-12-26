@@ -94,8 +94,19 @@ class JrwiRepository(
     suspend fun loadShows(fresh: Boolean = false): List<JrwiShow> = showsLock.withLock {
         val now = System.currentTimeMillis()
         if (fresh || shows.isEmpty() || now - showsReadAt > SHOWS_KEPT_MS) {
-            shows = api.getShows()
-            showsReadAt = now
+            try {
+                shows = api.getShows()
+                showsReadAt = now
+                kept?.keepShows(shows)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                // Without the archive, the shows as last read here, in its order
+                val pages = kept
+                if (shows.isEmpty() && pages != null && pages.unreachable(e)) {
+                    shows = pages.keptShows().ifEmpty { throw e }
+                } else if (shows.isEmpty()) throw e
+            }
         }
         shows
     }
@@ -205,6 +216,19 @@ class JrwiRepository(
             saved[itemId] =
                 JrwiProgress(save.postId, save.position, save.duration, save.finished == true, null)
         }
+        try {
+            sendWaiting()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Sends what was played while the archive couldn't be reached, before anything of other
+     * devices' is read, so an older place doesn't win. Quietly: what can't be sent waits on.
+     */
+    suspend fun sendHeldFirst() {
+        if (waiting.isEmpty()) return
         try {
             sendWaiting()
         } catch (e: CancellationException) {

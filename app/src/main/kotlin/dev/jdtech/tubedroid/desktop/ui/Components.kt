@@ -1,5 +1,7 @@
 package dev.jdtech.tubedroid.desktop.ui
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -64,6 +67,7 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.coordinator.SeenVideos
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
+import dev.jdtech.tubedroid.desktop.screens.videoActions
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** An image from TubeArchivist, by the path the API gives, such as /cache/videos/... */
@@ -222,7 +226,8 @@ fun VideoCard(
         subtitle = videoSubtitle(video, showChannel),
         onClick = onClick,
         onPlay = { navigator.play(PlayerRequest.Ta(videoId = video.youtubeId)) },
-        actions = actions,
+        // Every video can be saved to Watch Later or a playlist from its menu
+        actions = actions + videoActions(video),
         modifier = modifier,
     ) {
         VideoThumbnailContent(video)
@@ -236,6 +241,24 @@ fun VideoRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     index: Int? = null,
+    /** More in its right-click menu, before saving to a playlist. */
+    actions: List<ItemAction> = emptyList(),
+    /** What sits at the row's end, such as a ⋮ button. */
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val all = actions + videoActions(video)
+    ContextMenuArea(items = { all.map { ContextMenuItem(it.label, it.onClick) } }) {
+        VideoRowContent(video, onClick, modifier, index, trailing)
+    }
+}
+
+@Composable
+private fun VideoRowContent(
+    video: TaVideo,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    index: Int?,
+    trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -272,6 +295,7 @@ fun VideoRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        trailing()
     }
 }
 
@@ -507,7 +531,8 @@ fun rememberLinkedText(text: String): AnnotatedString {
             urlPattern.findAll(text).forEach { match ->
                 append(text.substring(last, match.range.first))
                 val url = match.value.trimEnd('.', ',', ')', '!', '?', ':', ';')
-                withLink(LinkAnnotation.Url(url, styles)) { append(url) }
+                // Opened by the app's own rule, not handed to Windows as it is
+                withLink(LinkAnnotation.Url(url, styles) { openInBrowser(url) }) { append(url) }
                 last = match.range.first + url.length
             }
             append(text.substring(last))

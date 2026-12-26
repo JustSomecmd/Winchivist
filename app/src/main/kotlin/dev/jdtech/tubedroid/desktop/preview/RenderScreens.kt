@@ -163,6 +163,7 @@ private fun render(args: Array<String>) {
         checkRowsGoToTheirStart(graph)
         checkTabs()
         checkPageChanges()
+        checkOpening()
         checkCoordinator()
         checkCoordinatorNotices()
         checkLinks()

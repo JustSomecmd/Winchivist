@@ -257,7 +257,7 @@ private fun tubeArchivistAnswer(
             JSON to "{}".toByteArray()
         }
         "/api/watched/" -> JSON to "{}".toByteArray()
-        "/cache/videos/c/$VIDEO.jpg" -> "image/jpeg" to ByteArray(64) { 1 }
+        "/cache/videos/c/$VIDEO.jpg" -> "image/jpeg" to madeUpPicture(JPEG_START)
         "/media/$VIDEO.en.vtt" -> "text/vtt" to "WEBVTT\n".toByteArray()
         "/media/$VIDEO.mp4" -> "video/mp4" to ByteArray(4096) { 2 }
         else -> null
@@ -302,7 +302,8 @@ private fun archiveAnswer(method: String, path: String, body: String): Pair<Stri
                     """"updated_at":"2026-11-27T12:00:00+00:00"}"""
             }
             "/files/posts/$AUDIO_POST/audio.mp3" -> return "audio/mpeg" to ByteArray(2048) { 3 }
-            "/files/posts/$EPISODE/thumbnail.webp" -> return "image/webp" to ByteArray(64) { 4 }
+            "/files/posts/$EPISODE/thumbnail.webp" ->
+                return "image/webp" to madeUpPicture(WEBP_START)
             else -> return null
         }
     return JSON to text.toByteArray()
@@ -330,3 +331,9 @@ private fun expect(right: Boolean, wrong: () -> String) {
 }
 
 private fun fail(what: String): Nothing = error("Offline check: $what")
+
+// A made-up picture's bytes, starting as a real one of its kind does: only a picture is kept as one
+private fun madeUpPicture(start: ByteArray): ByteArray = start + ByteArray(64 - start.size) { 1 }
+
+private val JPEG_START = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+private val WEBP_START = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)

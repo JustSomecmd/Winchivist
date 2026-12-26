@@ -19,6 +19,7 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiLook
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiRepository
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
+import dev.jdtech.tubedroid.desktop.screens.PlaylistPicker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +42,8 @@ class AppGraph(val settings: AppSettings) {
     val live = LiveUpdates(this)
     val changes = PageChanges()
     val deleteOffers = DeleteOffers(this)
+    val playlists = Playlists(api, coordinator, changes, settings)
+    val picker = PlaylistPicker(this)
     /** The coordinator's side of progress: saves, who writes them, and the comparison. */
     val progress = ProgressSync(coordinator, live, appDataFolder())
     val jellyfin = JellyfinClient(settings, links)

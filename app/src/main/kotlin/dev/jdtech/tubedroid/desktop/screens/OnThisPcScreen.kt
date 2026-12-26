@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.toBitmap
 import dev.jdtech.jellyfin.jrwi.JrwiItem
+import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.tubedroid.desktop.AppGraph
 import dev.jdtech.tubedroid.desktop.Kept
@@ -142,7 +143,10 @@ private fun OnThisPc(service: String) {
     LaunchedEffect(Unit) { app.downloads.recheck() }
     val whole = app.downloads.onThisPc(service)
     val coming = app.downloads.unfinished(service)
-    val groups = remember(whole, archive) { grouped(whole, archive) }
+    // The archive's in its own order of shows, an episode under every show it's listed in
+    val shows = if (archive) app.jrwi.shows else emptyList()
+    LaunchedEffect(archive) { if (archive) runCatching { app.jrwi.loadShows() } }
+    val groups = remember(whole, archive, shows) { grouped(whole, archive, shows) }
     val sections = rememberPageModel("on-this-pc-open-$service") { OpenSections() }
     val pictures = rememberPageModel("on-this-pc-pictures-$service") { SectionPictures() }
     val marks = rememberPageModel("on-this-pc-marks-$service") { scope -> TileMarks(app, scope) }
@@ -202,7 +206,7 @@ private fun OnThisPc(service: String) {
                     )
                 }
             }
-            items(groups, key = { "group:" + it.name }) { group ->
+            items(groups, key = { "group:" + (it.id ?: it.name) }) { group ->
                 GroupCard(
                     group = group,
                     picture = group.id?.let { pictures.pictures[it] },
@@ -722,19 +726,31 @@ private fun counted(count: Int, what: String): String =
  * by show: the numbered episodes in season and episode order, an episode's video before its audio,
  * then the rest by name.
  */
-private fun grouped(whole: List<Kept>, archive: Boolean): List<KeptGroup> =
-    whole
+private fun grouped(whole: List<Kept>, archive: Boolean, shows: List<JrwiShow>): List<KeptGroup> {
+    // Each of the archive's episodes under its own show and every other show it's listed in
+    val placed: List<Pair<String, Kept>> = whole.flatMap { kept ->
+        val own = (if (archive) kept.episode?.showId else null) ?: nameOf(kept, archive)
+        val others = if (archive) kept.episode?.places.orEmpty() else emptyList()
+        (listOf(own) + others).distinct().map { it to kept }
+    }
+    val order = shows.withIndex().associate { (i, show) -> show.id to i }
+    return placed
         // The archive's by the show's ID, which stays as it is, where its name as kept with each
         // download can differ: such as the ID itself, for one kept while the shows couldn't be read
-        .groupBy { kept -> (if (archive) kept.episode?.showId else null) ?: nameOf(kept, archive) }
-        .map { (_, items) ->
-            val showId = items.first().episode?.showId
+        .groupBy({ it.first }, { it.second })
+        .map { (key, items) ->
+            val ownShow = archive && items.any { it.episode?.showId == key }
+            val showId = if (archive && (ownShow || key in order)) key else null
             val name =
-                items.map { nameOf(it, archive) }.firstOrNull { it != showId }
-                    ?: nameOf(items.first(), archive)
+                shows.firstOrNull { it.id == key }?.name
+                    ?: items
+                        .filter { it.episode?.showId == key }
+                        .map { nameOf(it, archive) }
+                        .firstOrNull { it != key }
+                    ?: if (archive && !ownShow) key else nameOf(items.first(), archive)
             val first = items.first()
             val route =
-                if (archive) first.episode?.showId?.let { Route.JrwiShowPage(it) }
+                if (archive) showId?.let { Route.JrwiShowPage(it) }
                 else first.groupId?.let { Route.Channel(it) }
             val sorted =
                 if (archive) {
@@ -753,7 +769,11 @@ private fun grouped(whole: List<Kept>, archive: Boolean): List<KeptGroup> =
                             .thenByDescending { it.added }
                     )
                 }
-            val id = if (archive) first.episode?.showId else first.groupId
+            val id = if (archive) showId else first.groupId
             KeptGroup(name, route, sorted, id)
         }
-        .sortedBy { it.name.lowercase() }
+        // The archive's shows in its own order, the rest by name
+        .sortedWith(
+            compareBy<KeptGroup>({ order[it.id] ?: Int.MAX_VALUE }, { it.name.lowercase() })
+        )
+}

@@ -91,6 +91,7 @@ import dev.jdtech.tubedroid.desktop.screens.HistoryScreen
 import dev.jdtech.tubedroid.desktop.screens.HomeScreen
 import dev.jdtech.tubedroid.desktop.screens.JrwiOnThisPcScreen
 import dev.jdtech.tubedroid.desktop.screens.OnThisPcScreen
+import dev.jdtech.tubedroid.desktop.screens.PlaylistPickerDialog
 import dev.jdtech.tubedroid.desktop.screens.PlaylistScreen
 import dev.jdtech.tubedroid.desktop.screens.PlaylistsScreen
 import dev.jdtech.tubedroid.desktop.screens.QueueScreen
@@ -438,6 +439,7 @@ fun TabsContent(tabs: Tabs) {
                             }
                             // A watched download: delete it? At the bottom left, as the mini
                             // player and the compute box have the right
+                            PlaylistPickerDialog()
                             DeleteOfferCard(
                                 modifier =
                                     Modifier.align(Alignment.BottomStart).padding(Spacings.default)
