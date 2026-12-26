@@ -31,7 +31,7 @@ jobs:
       - name: Write the checksums
         run: |
           rm -f gradle/verification-metadata.xml
-          ./gradlew --write-verification-metadata sha256 :app:renderScreens ktfmtCheck ktfmtFormat
+          ./gradlew --write-verification-metadata sha256 :app:renderScreens ktfmtFormat
       - name: The Gradle distribution's checksum
         run: sha256sum ~/.gradle/wrapper/dists/*/*/*.zip
       - name: Keep the file for Windows
