@@ -84,8 +84,8 @@ data class KeptEpisode(
     val post: Long? = null,
     /**
      * The other shows the archive lists the episode in (its item's `places`), such as UPP's first
-     * season in Prime Defenders too, so it's under each of them without the archive. Null until
-     * its item has been read with this kept.
+     * season in Prime Defenders too, so it's under each of them without the archive. Null until its
+     * item has been read with this kept.
      */
     val places: List<String>? = null,
 )
@@ -968,8 +968,7 @@ class Downloads(
                 }
 
         private val DEVICE_NAMES =
-            setOf("CON", "PRN", "AUX", "NUL") +
-                (1..9).flatMap { listOf("COM$it", "LPT$it") }
+            setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
         /** [path], which the record holds, as a file in [folder], and never one outside it. */
         fun fileIn(folder: File, path: String): File? =

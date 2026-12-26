@@ -47,6 +47,7 @@ import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
+import dev.jdtech.tubedroid.desktop.jrwi.isSafeToOpen
 import dev.jdtech.tubedroid.desktop.rememberPageModel
 import dev.jdtech.tubedroid.desktop.ui.AppIcon
 import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
@@ -65,7 +66,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import dev.jdtech.tubedroid.desktop.jrwi.isSafeToOpen
 
 enum class QueueFilter(val label: String, val apiValue: String) {
     PENDING("Pending", "pending"),

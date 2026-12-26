@@ -71,6 +71,7 @@ import dev.jdtech.tubedroid.desktop.ui.Tooltip
 import dev.jdtech.tubedroid.desktop.ui.formatDuration
 import dev.jdtech.tubedroid.desktop.ui.formatSize
 import dev.jdtech.tubedroid.desktop.ui.fullDate
+import dev.jdtech.tubedroid.desktop.ui.openInBrowser
 import dev.jdtech.tubedroid.desktop.ui.opensTabs
 import dev.jdtech.tubedroid.desktop.ui.pictureFrom
 import java.io.IOException
@@ -89,7 +90,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import dev.jdtech.tubedroid.desktop.ui.openInBrowser
 
 // The pieces the JRWI pages are made of, in the archiver's look: its pictures, the labels on them,
 // cards, tags and pills, comments as the site shows them, and the pages' header

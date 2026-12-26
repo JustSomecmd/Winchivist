@@ -120,7 +120,9 @@ fun videoActions(video: TaVideo): List<ItemAction> {
     )
 }
 
-/** The dialog that saves the picked videos to one of TubeArchivist's own playlists, or a new one. */
+/**
+ * The dialog that saves the picked videos to one of TubeArchivist's own playlists, or a new one.
+ */
 @Composable
 fun PlaylistPickerDialog() {
     val app = LocalApp.current
@@ -176,10 +178,8 @@ fun PlaylistPickerDialog() {
                 )
                 val shown = playlists
                 when {
-                    error != null ->
-                        Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                    shown == null ->
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    error != null -> Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    shown == null -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     else ->
                         LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
                             items(shown, key = { it.id }) { playlist ->

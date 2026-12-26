@@ -50,8 +50,8 @@ sealed interface PlayerRequest {
         override val fromStart: Boolean = false,
         override val startSeconds: Double? = null,
         /**
-         * The playlist's videos in the order to play them, as sorted or shuffled on its page;
-         * null for the playlist's own order.
+         * The playlist's videos in the order to play them, as sorted or shuffled on its page; null
+         * for the playlist's own order.
          */
         val order: List<String>? = null,
     ) : PlayerRequest

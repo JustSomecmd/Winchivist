@@ -7,7 +7,6 @@ import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorExtras
-import dev.jdtech.tubedroid.desktop.screens.PlaylistPicker
 import dev.jdtech.tubedroid.desktop.coordinator.Holdings
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
@@ -20,6 +19,7 @@ import dev.jdtech.tubedroid.desktop.jrwi.JrwiLook
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiRepository
 import dev.jdtech.tubedroid.desktop.player.AudioPlayer
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
+import dev.jdtech.tubedroid.desktop.screens.PlaylistPicker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

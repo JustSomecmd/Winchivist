@@ -30,9 +30,9 @@ import kotlinx.coroutines.launch
  * Every reading and change of TubeArchivist's playlists, for every page and both players, in one
  * place (contract v0.19). Reading asks the coordinator first, which gives a playlist and all its
  * videos in one request, and TubeArchivist when it can't. A change goes to the coordinator when a
- * fresh ping lists `playlist_edits`, else to TubeArchivist, with the coordinator told; once sent,
- * a failure is said and the playlist read again, but not tried a second way, as part of it may
- * have gone through.
+ * fresh ping lists `playlist_edits`, else to TubeArchivist, with the coordinator told; once sent, a
+ * failure is said and the playlist read again, but not tried a second way, as part of it may have
+ * gone through.
  *
  * Each playlist's sort order is kept on this PC, by its ID, and moves with a rename made anywhere.
  */
@@ -199,7 +199,10 @@ class Playlists(
                             "Only part of it went through: ${answer.error ?: "TubeArchivist refused"}",
                         )
                     answer.pending ->
-                        Changed(null, "TubeArchivist is still at it; the playlist follows when done")
+                        Changed(
+                            null,
+                            "TubeArchivist is still at it; the playlist follows when done",
+                        )
                     answer.notAdded.isNotEmpty() ->
                         Changed(
                             answer.playlist,
@@ -247,7 +250,10 @@ class Playlists(
 
     // Changes made on other devices
 
-    /** Follows `playlist_changed`: what's kept by a renamed playlist's ID moves, a deleted one's goes. */
+    /**
+     * Follows `playlist_changed`: what's kept by a renamed playlist's ID moves, a deleted one's
+     * goes.
+     */
     fun start(live: LiveUpdates) {
         scope.launch {
             live.coordinatorEvents.collect { event ->

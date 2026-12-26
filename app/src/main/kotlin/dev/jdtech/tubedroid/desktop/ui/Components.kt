@@ -1,5 +1,7 @@
 package dev.jdtech.tubedroid.desktop.ui
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -64,11 +67,8 @@ import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.coordinator.SeenVideos
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import dev.jdtech.tubedroid.desktop.screens.videoActions
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.ContextMenuItem
-import androidx.compose.foundation.ContextMenuArea
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** An image from TubeArchivist, by the path the API gives, such as /cache/videos/... */
 @Composable

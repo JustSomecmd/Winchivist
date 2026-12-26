@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.toBitmap
 import dev.jdtech.jellyfin.jrwi.JrwiItem
+import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.tubedroid.desktop.AppGraph
 import dev.jdtech.tubedroid.desktop.Kept
@@ -55,7 +56,6 @@ import dev.jdtech.tubedroid.desktop.Navigator
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiBar
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiImage
-import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiLook
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiPage
 import dev.jdtech.tubedroid.desktop.jrwi.JrwiShape
@@ -145,9 +145,7 @@ private fun OnThisPc(service: String) {
     val coming = app.downloads.unfinished(service)
     // The archive's in its own order of shows, an episode under every show it's listed in
     val shows = if (archive) app.jrwi.shows else emptyList()
-    LaunchedEffect(archive) {
-        if (archive) runCatching { app.jrwi.loadShows() }
-    }
+    LaunchedEffect(archive) { if (archive) runCatching { app.jrwi.loadShows() } }
     val groups = remember(whole, archive, shows) { grouped(whole, archive, shows) }
     val sections = rememberPageModel("on-this-pc-open-$service") { OpenSections() }
     val pictures = rememberPageModel("on-this-pc-pictures-$service") { SectionPictures() }
@@ -730,12 +728,11 @@ private fun counted(count: Int, what: String): String =
  */
 private fun grouped(whole: List<Kept>, archive: Boolean, shows: List<JrwiShow>): List<KeptGroup> {
     // Each of the archive's episodes under its own show and every other show it's listed in
-    val placed: List<Pair<String, Kept>> =
-        whole.flatMap { kept ->
-            val own = (if (archive) kept.episode?.showId else null) ?: nameOf(kept, archive)
-            val others = if (archive) kept.episode?.places.orEmpty() else emptyList()
-            (listOf(own) + others).distinct().map { it to kept }
-        }
+    val placed: List<Pair<String, Kept>> = whole.flatMap { kept ->
+        val own = (if (archive) kept.episode?.showId else null) ?: nameOf(kept, archive)
+        val others = if (archive) kept.episode?.places.orEmpty() else emptyList()
+        (listOf(own) + others).distinct().map { it to kept }
+    }
     val order = shows.withIndex().associate { (i, show) -> show.id to i }
     return placed
         // The archive's by the show's ID, which stays as it is, where its name as kept with each

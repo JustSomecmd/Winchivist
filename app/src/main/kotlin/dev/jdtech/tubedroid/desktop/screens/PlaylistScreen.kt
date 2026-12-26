@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,18 +14,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.jdtech.jellyfin.coordinator.CoordinatorPlaylistEvent
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaPlaylist
+import dev.jdtech.jellyfin.tubearchivist.TaPlaylistOrder
 import dev.jdtech.jellyfin.tubearchivist.TaVideo
 import dev.jdtech.jellyfin.tubearchivist.loadPlaylist
 import dev.jdtech.tubedroid.desktop.Area
@@ -34,14 +44,18 @@ import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageChanges
 import dev.jdtech.tubedroid.desktop.PageName
+import dev.jdtech.tubedroid.desktop.Playlists
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.player.PlayerRequest
 import dev.jdtech.tubedroid.desktop.rememberPageModel
+import dev.jdtech.tubedroid.desktop.ui.AppIcon
+import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
 import dev.jdtech.tubedroid.desktop.ui.DetailButton
 import dev.jdtech.tubedroid.desktop.ui.DetailHeader
 import dev.jdtech.tubedroid.desktop.ui.DetailMoreButton
 import dev.jdtech.tubedroid.desktop.ui.ItemAction
 import dev.jdtech.tubedroid.desktop.ui.ListScrollbar
+import dev.jdtech.tubedroid.desktop.ui.OrderMenu
 import dev.jdtech.tubedroid.desktop.ui.PageBar
 import dev.jdtech.tubedroid.desktop.ui.PagePadding
 import dev.jdtech.tubedroid.desktop.ui.PageState
@@ -54,22 +68,8 @@ import dev.jdtech.tubedroid.desktop.ui.formatPlaytime
 import dev.jdtech.tubedroid.desktop.ui.openInBrowser
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import dev.jdtech.tubedroid.desktop.ui.ConfirmDialog
-import dev.jdtech.tubedroid.desktop.ui.AppIcon
-import dev.jdtech.tubedroid.desktop.ui.OrderMenu
-import dev.jdtech.tubedroid.desktop.Playlists
-import dev.jdtech.jellyfin.tubearchivist.TaPlaylistOrder
-import dev.jdtech.jellyfin.coordinator.CoordinatorPlaylistEvent
-import androidx.compose.ui.Alignment
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Row
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 
 class PlaylistModel(
     private val api: TaApi,
@@ -157,7 +157,11 @@ class PlaylistModel(
     data class Undo(val what: String, val videoIds: List<String>, val after: String?)
 
     /** Runs a change, says what it came to, and reads the playlist again. */
-    private fun changing(onMessage: (String) -> Unit, done: String?, change: suspend () -> Playlists.Changed?) {
+    private fun changing(
+        onMessage: (String) -> Unit,
+        done: String?,
+        change: suspend () -> Playlists.Changed?,
+    ) {
         scope.launch {
             try {
                 val answer = change()
@@ -304,7 +308,9 @@ fun PlaylistScreen(playlistId: String) {
             if (change.what == CoordinatorPlaylistEvent.RENAMED && newId != null) {
                 navigator.open(Route.Playlist(newId))
             } else {
-                navigator.message("The playlist was deleted on ${change.device ?: "another device"}")
+                navigator.message(
+                    "The playlist was deleted on ${change.device ?: "another device"}"
+                )
             }
         }
     }
@@ -418,9 +424,7 @@ fun PlaylistScreen(playlistId: String) {
                         index = index + 1,
                         onClick = { navigator.open(Route.Video(video.youtubeId, playlistId)) },
                         actions = rowActions,
-                        trailing = {
-                            if (rowActions.isNotEmpty()) RowMoreButton(rowActions)
-                        },
+                        trailing = { if (rowActions.isNotEmpty()) RowMoreButton(rowActions) },
                         modifier =
                             Modifier.padding(horizontal = PagePadding).widthIn(max = 1100.dp),
                     )
@@ -616,7 +620,11 @@ private fun RowMoreButton(actions: List<ItemAction>) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) {
-            AppIcon(name = "ic_more_vertical", contentDescription = "More", modifier = Modifier.size(18.dp))
+            AppIcon(
+                name = "ic_more_vertical",
+                contentDescription = "More",
+                modifier = Modifier.size(18.dp),
+            )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             actions.forEach { action ->

@@ -62,8 +62,8 @@ import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageChanges
-import dev.jdtech.tubedroid.desktop.Playlists
 import dev.jdtech.tubedroid.desktop.PageName
+import dev.jdtech.tubedroid.desktop.Playlists
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.ProgressSync

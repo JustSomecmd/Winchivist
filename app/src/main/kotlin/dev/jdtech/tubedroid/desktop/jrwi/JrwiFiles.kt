@@ -160,14 +160,44 @@ fun isSafeToOpen(name: String): Boolean =
 private val SAFE_TO_OPEN =
     setOf(
         // Documents
-        "pdf", "txt", "md", "rtf", "odt", "ods", "csv", "epub",
+        "pdf",
+        "txt",
+        "md",
+        "rtf",
+        "odt",
+        "ods",
+        "csv",
+        "epub",
         // Pictures
-        "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", "svg",
+        "jpg",
+        "jpeg",
+        "png",
+        "gif",
+        "webp",
+        "bmp",
+        "tif",
+        "tiff",
+        "heic",
+        "avif",
+        "svg",
         // Sound and video
-        "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "mp4", "m4v", "mkv", "webm", "mov",
+        "mp3",
+        "m4a",
+        "aac",
+        "flac",
+        "wav",
+        "ogg",
+        "opus",
+        "mp4",
+        "m4v",
+        "mkv",
+        "webm",
+        "mov",
         "avi",
         // Archives, which open in Explorer or an archive program without running anything
-        "zip", "7z", "rar",
+        "zip",
+        "7z",
+        "rar",
     )
 
 /** A name for a post's picture when saved: its post's ID and its own name, such as 290-01.webp. */

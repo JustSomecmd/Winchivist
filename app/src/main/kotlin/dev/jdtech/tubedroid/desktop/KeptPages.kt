@@ -6,10 +6,10 @@ import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiComment
 import dev.jdtech.jellyfin.jrwi.JrwiItem
-import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.jellyfin.jrwi.JrwiPage
 import dev.jdtech.jellyfin.jrwi.JrwiPostFile
 import dev.jdtech.jellyfin.jrwi.JrwiProgress
+import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.jellyfin.jrwi.JrwiTranscript
 import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.jellyfin.tubearchivist.TaApiException
@@ -183,7 +183,8 @@ class KeptPages(
                         val pictured =
                             if (kept.service == Kept.TUBEARCHIVIST) keepVideo(kept, keys) else true
                         val episodePictured = kept.episode?.let { keepEpisode(kept, it, keys) }
-                        if (pictured && episodePictured != false) KeepResult.DONE else KeepResult.NO_PICTURE
+                        if (pictured && episodePictured != false) KeepResult.DONE
+                        else KeepResult.NO_PICTURE
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -205,7 +206,9 @@ class KeptPages(
     private suspend fun keepMissing() {
         // Also the archive's episodes kept before the shows they're listed in were noted
         val missing =
-            downloads.all().filter { !it.paged || (it.episode != null && it.episode.places == null) }
+            downloads.all().filter {
+                !it.paged || (it.episode != null && it.episode.places == null)
+            }
         for (kept in missing) {
             // A server that can't be reached now is left for the next start
             if (keep(kept.id) == KeepResult.UNREACHABLE) return
@@ -315,7 +318,11 @@ class KeptPages(
      * whether it's kept: with [picture], only when what came is a picture, as a server can answer
      * an error page with 200 too.
      */
-    private fun keepFile(url: String?, keys: MutableSet<String>, picture: Boolean = false): Boolean {
+    private fun keepFile(
+        url: String?,
+        keys: MutableSet<String>,
+        picture: Boolean = false,
+    ): Boolean {
         val address = url?.toHttpUrlOrNull() ?: return false
         val own = api.baseUrl?.toHttpUrlOrNull()
         val header =

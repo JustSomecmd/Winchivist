@@ -125,7 +125,9 @@ class PlaylistsModel(
                 else api.createCustomPlaylist(name).let { null }
             lists.values.forEach { it.reload() }
             coordinator?.watchLaterChanged(name)
-            note?.let { return@run it }
+            note?.let {
+                return@run it
+            }
             changes?.changed(Area.PLAYLISTS)
             "Made the playlist $name"
         }
@@ -151,7 +153,14 @@ fun PlaylistsScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("playlists") { scope ->
-            PlaylistsModel(app.api, scope, app.coordinator, app.settings, app.changes, app.playlists)
+            PlaylistsModel(
+                app.api,
+                scope,
+                app.coordinator,
+                app.settings,
+                app.changes,
+                app.playlists,
+            )
         }
     FollowChanges("playlists", Area.PLAYLISTS) {
         model.lists.values.forEach { it.refreshQuietly() }
