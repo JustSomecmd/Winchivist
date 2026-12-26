@@ -33,7 +33,9 @@ jobs:
           rm -f gradle/verification-metadata.xml
           ./gradlew --write-verification-metadata sha256 :app:renderScreens ktfmtFormat
       - name: The Gradle distribution's checksum
-        run: sha256sum ~/.gradle/wrapper/dists/*/*/*.zip
+        run: |
+          url=$(sed -n 's/^distributionUrl=//p' gradle/wrapper/gradle-wrapper.properties | sed 's#\\##g')
+          echo "DIST-SHA256 $(curl -fsSL "$url.sha256")"
       - name: Keep the file for Windows
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
