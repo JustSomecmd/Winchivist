@@ -1,0 +1,72 @@
+name: Verification metadata
+
+# On a push to the branch write-verification: writes the checksums of every library and plugin the
+# builds fetch (gradle/verification-metadata.xml) on Linux and then on Windows, as each fetches some
+# of its own, and prints the file and the Gradle distribution's checksum, to be copied into the
+# repository. Needed after any version in gradle/libs.versions.toml changes, or every build fails.
+on:
+  push:
+    branches:
+      - write-verification
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: On Linux
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: 17
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-disabled: true
+      - name: Write the checksums
+        run: |
+          rm -f gradle/verification-metadata.xml
+          ./gradlew --write-verification-metadata sha256 :app:renderScreens ktfmtCheck ktfmtFormat
+      - name: The Gradle distribution's checksum
+        run: sha256sum ~/.gradle/wrapper/dists/*/*/*.zip
+      - name: Keep the file for Windows
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verification-metadata
+          path: gradle/verification-metadata.xml
+
+  windows:
+    name: On Windows
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: 17
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+        with:
+          cache-disabled: true
+      - name: Take Linux's file
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: verification-metadata
+          path: gradle
+      - name: Add Windows' checksums
+        shell: bash
+        run: ./gradlew --write-verification-metadata sha256 -PdesktopVersion=1.1.0 :app:createDistributable :app:packageMsi
+      - name: Print the file
+        shell: bash
+        run: |
+          echo "METADATA-START"
+          cat gradle/verification-metadata.xml
+          echo "METADATA-END"

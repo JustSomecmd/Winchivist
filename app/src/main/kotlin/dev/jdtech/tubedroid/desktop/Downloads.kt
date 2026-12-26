@@ -82,6 +82,12 @@ data class KeptEpisode(
      * records from before posts were kept, until it's looked up.
      */
     val post: Long? = null,
+    /**
+     * The other shows the archive lists the episode in (its item's `places`), such as UPP's first
+     * season in Prime Defenders too, so it's under each of them without the archive. Null until
+     * its item has been read with this kept.
+     */
+    val places: List<String>? = null,
 )
 
 /**
@@ -424,6 +430,16 @@ class Downloads(
         }
         if (path in entry.files) return
         record[id] = entry.copy(files = entry.files + path)
+        save()
+    }
+
+    /** Notes the other shows [id]'s episode is listed in, from its item. */
+    fun notePlaces(id: String, places: List<String>) {
+        val entry = record[id] ?: return
+        val episode = entry.episode ?: return
+        val others = places.distinct().filter { it != episode.showId }
+        if (episode.places == others) return
+        record[id] = entry.copy(episode = episode.copy(places = others))
         save()
     }
 
@@ -945,6 +961,15 @@ class Downloads(
                 .trimEnd('.')
                 .take(150)
                 .ifBlank { "file" }
+                // Windows' device names (CON, NUL, COM1…) can't be files, with or without an end
+                .let { name ->
+                    if (name.substringBefore('.').trim().uppercase() in DEVICE_NAMES) "_$name"
+                    else name
+                }
+
+        private val DEVICE_NAMES =
+            setOf("CON", "PRN", "AUX", "NUL") +
+                (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
         /** [path], which the record holds, as a file in [folder], and never one outside it. */
         fun fileIn(folder: File, path: String): File? =

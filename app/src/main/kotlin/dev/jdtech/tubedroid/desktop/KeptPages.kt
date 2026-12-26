@@ -6,6 +6,7 @@ import dev.jdtech.jellyfin.jrwi.JrwiApi
 import dev.jdtech.jellyfin.jrwi.JrwiApiException
 import dev.jdtech.jellyfin.jrwi.JrwiComment
 import dev.jdtech.jellyfin.jrwi.JrwiItem
+import dev.jdtech.jellyfin.jrwi.JrwiShow
 import dev.jdtech.jellyfin.jrwi.JrwiPage
 import dev.jdtech.jellyfin.jrwi.JrwiPostFile
 import dev.jdtech.jellyfin.jrwi.JrwiProgress
@@ -162,49 +163,75 @@ class KeptPages(
         if (!madeUp) scope.launch { keep(id) }
     }
 
-    /** Returns false when a server couldn't be reached for it, so that it's still to do. */
-    private suspend fun keep(id: String): Boolean {
-        val kept = downloads.keptOf(id) ?: return true
+    /** How keeping a download's page went. */
+    private enum class KeepResult {
+        /** All of it, or all a server will give. */
+        DONE,
+        /** Its server couldn't be reached: still to do, as are the others. */
+        UNREACHABLE,
+        /** Kept but for its picture, which is asked for again at the next start. */
+        NO_PICTURE,
+    }
+
+    private suspend fun keep(id: String): KeepResult {
+        val kept = downloads.keptOf(id) ?: return KeepResult.DONE
         return oneAtATime.withLock {
             val keys = linkedSetOf<String>()
             val done =
                 withContext(Dispatchers.IO) {
                     try {
-                        if (kept.service == Kept.TUBEARCHIVIST) keepVideo(kept, keys)
-                        kept.episode?.let { keepEpisode(kept, it, keys) }
-                        true
+                        val pictured =
+                            if (kept.service == Kept.TUBEARCHIVIST) keepVideo(kept, keys) else true
+                        val episodePictured = kept.episode?.let { keepEpisode(kept, it, keys) }
+                        if (pictured && episodePictured != false) KeepResult.DONE else KeepResult.NO_PICTURE
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         System.err.println("Couldn't keep the page of ${kept.title}: $e")
                         // What a server refuses, it refuses the next time too
-                        !unreachable(e)
+                        if (unreachable(e)) KeepResult.UNREACHABLE else KeepResult.DONE
                     }
                 }
-            downloads.notePages(id, keys.toList(), done)
+            // A page without its picture isn't noted as whole, so the picture is asked for again
+            downloads.notePages(id, keys.toList(), done == KeepResult.DONE)
             done
         }
     }
 
-    /** The downloads whose pages aren't kept yet, such as those from before pages were kept. */
+    /**
+     * The downloads whose pages aren't kept yet, such as those from before pages were kept, or
+     * whose picture couldn't be had the last time.
+     */
     private suspend fun keepMissing() {
-        for (kept in downloads.all().filter { !it.paged }) {
+        // Also the archive's episodes kept before the shows they're listed in were noted
+        val missing =
+            downloads.all().filter { !it.paged || (it.episode != null && it.episode.places == null) }
+        for (kept in missing) {
             // A server that can't be reached now is left for the next start
-            if (!keep(kept.id)) return
+            if (keep(kept.id) == KeepResult.UNREACHABLE) return
         }
     }
 
-    private suspend fun keepVideo(kept: Kept, keys: MutableSet<String>) {
+    /** Returns whether its picture is kept. */
+    private suspend fun keepVideo(kept: Kept, keys: MutableSet<String>): Boolean {
         val video = api.getVideo(kept.id)
         write(videoKey(kept.id), TaVideo.serializer(), video, keys)
         quietly { api.getComments(kept.id) }
             ?.let { write(commentsKey(kept.id), TA_COMMENTS, it, keys) }
-        keepFile(api.mediaUrl(video.thumbUrl), keys)
+        val pictured = keepFile(api.mediaUrl(video.thumbUrl), keys, picture = true)
         video.subtitles.forEach { keepFile(api.mediaUrl(it.mediaUrl), keys) }
+        return pictured || video.thumbUrl == null
     }
 
-    private suspend fun keepEpisode(kept: Kept, episode: KeptEpisode, keys: MutableSet<String>) {
+    /** Returns whether its picture is kept. */
+    private suspend fun keepEpisode(
+        kept: Kept,
+        episode: KeptEpisode,
+        keys: MutableSet<String>,
+    ): Boolean {
         val item = jrwi.getItem(episode.item)
+        // Every show it's listed in, to be under each of them without the archive
+        downloads.notePlaces(kept.id, item.places.map { it.show })
         // Under each of its posts, as its page opens by any of them
         item.posts().forEach { post -> write(itemKey(post), JrwiItem.serializer(), item, keys) }
         keepComments(keys, { itemCommentsKey(item.id, it) }) { jrwi.getComments(item.id, it) }
@@ -223,9 +250,10 @@ class KeptPages(
             quietly { jrwi.getTranscript(id) }
                 ?.let { write(transcriptKey(id), JrwiTranscript.serializer(), it, keys) }
         }
-        keepFile(jrwi.fileUrl(item.thumbnail), keys)
+        val pictured = keepFile(jrwi.fileUrl(item.thumbnail), keys, picture = true)
         // The show's picture for audio players, which the audio player shows first (v0.37)
-        if (kept.audio) keepFile(jrwi.fileUrl(item.audio?.image), keys)
+        if (kept.audio) keepFile(jrwi.fileUrl(item.audio?.image), keys, picture = true)
+        return pictured || item.thumbnail == null
     }
 
     /**
@@ -282,9 +310,13 @@ class KeptPages(
         }
     }
 
-    /** A picture or a subtitle file, fetched with its own server's token and no other. */
-    private fun keepFile(url: String?, keys: MutableSet<String>) {
-        val address = url?.toHttpUrlOrNull() ?: return
+    /**
+     * A picture or a subtitle file, fetched with its own server's token and no other. Returns
+     * whether it's kept: with [picture], only when what came is a picture, as a server can answer
+     * an error page with 200 too.
+     */
+    private fun keepFile(url: String?, keys: MutableSet<String>, picture: Boolean = false): Boolean {
+        val address = url?.toHttpUrlOrNull() ?: return false
         val own = api.baseUrl?.toHttpUrlOrNull()
         val header =
             when {
@@ -303,10 +335,14 @@ class KeptPages(
         val name = fileName(url)
         try {
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return
-                val home = made() ?: return
+                if (!response.isSuccessful) return false
+                val home = made() ?: return false
                 val fresh = File(home, name + NEW)
                 fresh.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+                if (picture && !isPicture(fresh)) {
+                    fresh.delete()
+                    return false
+                }
                 Files.move(
                     fresh.toPath(),
                     File(home, name).toPath(),
@@ -315,9 +351,26 @@ class KeptPages(
             }
             names[name] = true
             keys += name
+            return true
         } catch (e: IOException) {
             // The page is kept without this one
+            return false
         }
+    }
+
+    /** Whether [file] starts as a JPEG, PNG, GIF, WebP, BMP or AVIF picture does. */
+    private fun isPicture(file: File): Boolean {
+        val head = runCatching { file.inputStream().use { it.readNBytes(12) } }.getOrNull()
+        if (head == null || head.size < 4) return false
+        fun at(index: Int, vararg bytes: Int) =
+            head.size >= index + bytes.size &&
+                bytes.withIndex().all { (i, b) -> head[index + i] == b.toByte() }
+        return at(0, 0xFF, 0xD8, 0xFF) ||
+            at(0, 0x89, 0x50, 0x4E, 0x47) ||
+            at(0, 0x47, 0x49, 0x46, 0x38) ||
+            (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) ||
+            at(0, 0x42, 0x4D) ||
+            at(4, 0x66, 0x74, 0x79, 0x70)
     }
 
     // TubeArchivist's videos
@@ -576,6 +629,19 @@ class KeptPages(
         if (waited.saves.isNotEmpty()) heldSaves(waited.saves)
     }
 
+    /**
+     * The archive's shows as last read, in its order, for listing them without the archive. Kept
+     * whatever downloads there are.
+     */
+    fun keepShows(shows: List<JrwiShow>) {
+        if (madeUp || shows.isEmpty()) return
+        scope.launch(Dispatchers.IO) { write(SHOWS, SHOWS_LIST, shows) }
+    }
+
+    /** The archive's shows as last kept, or none. */
+    suspend fun keptShows(): List<JrwiShow> =
+        withContext(Dispatchers.IO) { read(SHOWS, SHOWS_LIST) }.orEmpty()
+
     /** Deletes what no download in the record needs any more. */
     fun sweepLater() {
         if (!madeUp) scope.launch { sweep() }
@@ -587,10 +653,13 @@ class KeptPages(
             withContext(Dispatchers.IO) {
                 // Not while one of them is written anew, which would bring it back
                 synchronized(writing) {
+                    val dayAgo = System.currentTimeMillis() - DAY_MS
                     folder
                         .listFiles()
-                        ?.filter { it.name !in needed && it.name != HELD }
-                        ?.filter { !it.name.endsWith(NEW) }
+                        ?.filter { it.name !in needed && it.name != HELD && it.name != SHOWS }
+                        // A file being written has its own end; one left by a write that never
+                        // finished goes after a day
+                        ?.filter { !it.name.endsWith(NEW) || it.lastModified() < dayAgo }
                         ?.forEach { if (it.delete()) names.remove(it.name) }
                 }
             }
@@ -628,7 +697,7 @@ class KeptPages(
                     StandardCopyOption.REPLACE_EXISTING,
                 )
             }
-            if (key != HELD) names[key] = true
+            if (key != HELD && key != SHOWS) names[key] = true
             keys?.add(key)
         } catch (e: Exception) {
             System.err.println("Couldn't keep $key: $e")
@@ -660,9 +729,13 @@ class KeptPages(
         private const val COMMENT_PAGES = 5
         private const val HELD = "held.json"
         private const val NEW = ".new"
+        private const val SHOWS = "jrwi-shows.json"
+        private val SHOWS_LIST = ListSerializer(JrwiShow.serializer())
         private val TA_COMMENTS = ListSerializer(TaComment.serializer())
         private val COMMENT_PAGE = JrwiPage.serializer(JrwiComment.serializer())
         private val POST_FILES = ListSerializer(JrwiPostFile.serializer())
+
+        private const val DAY_MS = 24 * 60 * 60 * 1000L
 
         private fun videoKey(id: String) = "ta-video-${safe(id)}.json"
 

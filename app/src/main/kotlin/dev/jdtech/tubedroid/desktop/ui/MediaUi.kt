@@ -776,7 +776,20 @@ fun ManageButton(on: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** Opens a web address in the computer's browser. */
-fun openInBrowser(url: String) {
-    runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+/**
+ * Opens a web address in the computer's browser, or a mail address in the mail program. Nothing
+ * else is handed to Windows: an address out of a comment, a post, a description or a channel page
+ * could name a file, a program on a network share or another program's own kind of address
+ * (`file:`, a `\\server\share` path, `ms-…:`), and Windows would open any of them.
+ */
+fun openInBrowser(url: String?) {
+    val uri = url?.trim()?.let { runCatching { java.net.URI(it) }.getOrNull() } ?: return
+    runCatching {
+        val desktop = java.awt.Desktop.getDesktop()
+        when (uri.scheme?.lowercase()) {
+            "http",
+            "https" -> if (!uri.host.isNullOrBlank()) desktop.browse(uri)
+            "mailto" -> desktop.mail(uri)
+        }
+    }
 }

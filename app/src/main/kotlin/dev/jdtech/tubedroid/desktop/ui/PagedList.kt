@@ -66,7 +66,12 @@ class PagedList<T>(
      * page is loading.
      */
     suspend fun refreshQuietly() {
-        if (loading || page == 0) return
+        if (loading) return
+        // A first page that failed is asked for again, so a page come back to doesn't stay empty
+        if (page == 0) {
+            if (error != null) loadMore()
+            return
+        }
         val fresh = mutableListOf<T>()
         var read = 0
         var more = false

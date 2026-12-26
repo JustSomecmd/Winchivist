@@ -215,6 +215,8 @@ class JrwiHomeModel(private val repository: JrwiRepository, private val scope: C
     private fun loadContinue() {
         scope.launch {
             try {
+                // What was played while the archive was away goes first, so it's in the list
+                repository.sendHeldFirst()
                 continueWatching = api.getContinue(CONTINUE_LIMIT)
             } catch (e: CancellationException) {
                 throw e

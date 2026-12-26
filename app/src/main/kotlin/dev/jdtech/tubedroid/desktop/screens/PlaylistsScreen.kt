@@ -26,6 +26,7 @@ import dev.jdtech.tubedroid.desktop.FollowChanges
 import dev.jdtech.tubedroid.desktop.LocalApp
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageChanges
+import dev.jdtech.tubedroid.desktop.Playlists
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.rememberPageModel
@@ -73,6 +74,8 @@ class PlaylistsModel(
     private val settings: AppSettings? = null,
     /** Tells every page of a change made here. */
     private val changes: PageChanges? = null,
+    /** Makes playlists, through the coordinator when it can. */
+    private val playlists: Playlists? = null,
 ) {
     var tab by mutableStateOf(PlaylistsTab.ALL)
     var order by mutableStateOf(PlaylistOrder.of(settings?.playlistOrder))
@@ -117,9 +120,12 @@ class PlaylistsModel(
 
     fun create(name: String, onDone: (String) -> Unit) =
         run(onDone) {
-            val made = api.createCustomPlaylist(name)
+            val note =
+                if (playlists != null) playlists.make(name, emptyList()).message
+                else api.createCustomPlaylist(name).let { null }
             lists.values.forEach { it.reload() }
-            coordinator?.watchLaterChanged(made.name)
+            coordinator?.watchLaterChanged(name)
+            note?.let { return@run it }
             changes?.changed(Area.PLAYLISTS)
             "Made the playlist $name"
         }
@@ -145,7 +151,7 @@ fun PlaylistsScreen() {
     val navigator = LocalNavigator.current
     val model =
         rememberPageModel("playlists") { scope ->
-            PlaylistsModel(app.api, scope, app.coordinator, app.settings, app.changes)
+            PlaylistsModel(app.api, scope, app.coordinator, app.settings, app.changes, app.playlists)
         }
     FollowChanges("playlists", Area.PLAYLISTS) {
         model.lists.values.forEach { it.refreshQuietly() }

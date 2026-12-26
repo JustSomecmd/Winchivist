@@ -1,0 +1,36 @@
+name: Format diff
+
+# On a push to a branch other than main: formats the Kotlin with ktfmt and prints what changed as a
+# patch, for applying where ktfmt can't be run. Changes nothing in the repository.
+on:
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - '**.kt'
+      - '**.kts'
+
+permissions:
+  contents: read
+
+jobs:
+  diff:
+    name: Format diff
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          java-version: 17
+          distribution: temurin
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Format with ktfmt
+        run: ./gradlew ktfmtFormat
+      - name: Print the patch
+        run: |
+          echo "PATCH-START"
+          git diff
+          echo "PATCH-END"

@@ -7,6 +7,7 @@ import dev.jdtech.jellyfin.tubearchivist.TaApi
 import dev.jdtech.tubedroid.desktop.compute.ComputeBox
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
 import dev.jdtech.tubedroid.desktop.coordinator.CoordinatorExtras
+import dev.jdtech.tubedroid.desktop.screens.PlaylistPicker
 import dev.jdtech.tubedroid.desktop.coordinator.Holdings
 import dev.jdtech.tubedroid.desktop.coordinator.Links
 import dev.jdtech.tubedroid.desktop.coordinator.LiveUpdates
@@ -41,6 +42,8 @@ class AppGraph(val settings: AppSettings) {
     val live = LiveUpdates(this)
     val changes = PageChanges()
     val deleteOffers = DeleteOffers(this)
+    val playlists = Playlists(api, coordinator, changes, settings)
+    val picker = PlaylistPicker(this)
     /** The coordinator's side of progress: saves, who writes them, and the comparison. */
     val progress = ProgressSync(coordinator, live, appDataFolder())
     val jellyfin = JellyfinClient(settings, links)

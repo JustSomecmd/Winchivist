@@ -65,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import dev.jdtech.tubedroid.desktop.jrwi.isSafeToOpen
 
 enum class QueueFilter(val label: String, val apiValue: String) {
     PENDING("Pending", "pending"),
@@ -104,7 +105,13 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
         while (true) {
             val list = lists.getValue(filter)
             // Every page shown is read again, so a long queue scrolled far is looked at less often
-            val every = if (list.pagesShown > 2) QUEUE_CHECK_MS * 3 else QUEUE_CHECK_MS
+            val every =
+                when {
+                    // A queue that couldn't be read is asked again within seconds until it is
+                    list.pagesShown == 0 && list.error != null -> RETRY_MS
+                    list.pagesShown > 2 -> QUEUE_CHECK_MS * 3
+                    else -> QUEUE_CHECK_MS
+                }
             if (System.currentTimeMillis() - queueRead >= every) {
                 queueRead = System.currentTimeMillis()
                 try {
@@ -217,6 +224,9 @@ class QueueModel(private val api: TaApi, private val scope: CoroutineScope) {
 
         /** How often the queue shown is read again for changes made elsewhere. */
         const val QUEUE_CHECK_MS = 10_000L
+
+        /** How soon a queue that couldn't be read is asked again. */
+        const val RETRY_MS = 3_000L
     }
 }
 
@@ -366,7 +376,12 @@ private fun LocalDownloadRow(
                 LocalDownload.State.DONE -> {
                     TextButton(
                         onClick = {
-                            runCatching { java.awt.Desktop.getDesktop().open(download.file) }
+                            // A file Windows would run is shown in its folder instead
+                            runCatching {
+                                val desktop = java.awt.Desktop.getDesktop()
+                                if (isSafeToOpen(download.file.name)) desktop.open(download.file)
+                                else download.file.parentFile?.let(desktop::open)
+                            }
                         }
                     ) {
                         Text("Open")

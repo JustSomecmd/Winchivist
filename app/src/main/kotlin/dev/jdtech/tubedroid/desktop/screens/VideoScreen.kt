@@ -62,6 +62,7 @@ import dev.jdtech.tubedroid.desktop.LocalCanGoBack
 import dev.jdtech.tubedroid.desktop.LocalDownload
 import dev.jdtech.tubedroid.desktop.LocalNavigator
 import dev.jdtech.tubedroid.desktop.PageChanges
+import dev.jdtech.tubedroid.desktop.Playlists
 import dev.jdtech.tubedroid.desktop.PageName
 import dev.jdtech.tubedroid.desktop.Route
 import dev.jdtech.tubedroid.desktop.coordinator.Coordinator
@@ -122,6 +123,8 @@ class VideoModel(
     private val seen: SeenVideos? = null,
     /** Tells every page of a change made here, and shows a mark at once. */
     private val changes: PageChanges? = null,
+    /** Changes playlists, through the coordinator when it can. */
+    private val playlists: Playlists? = null,
 ) {
     var video by mutableStateOf<TaVideo?>(null)
         private set
@@ -301,12 +304,28 @@ class VideoModel(
     fun setInPlaylist(playlist: TaPlaylist, inPlaylist: Boolean, onMessage: (String) -> Unit) {
         scope.launch {
             try {
-                val updated =
-                    if (inPlaylist) api.addToCustomPlaylist(playlist.id, videoId)
-                    else api.removeFromCustomPlaylist(playlist.id, videoId)
-                customPlaylists = customPlaylists?.map { if (it.id == updated.id) updated else it }
+                val done =
+                    if (playlists != null) {
+                        if (inPlaylist) playlists.add(playlist.id, listOf(videoId))
+                        else playlists.remove(playlist.id, listOf(videoId))
+                    } else {
+                        Playlists.Changed(
+                            if (inPlaylist) api.addToCustomPlaylist(playlist.id, videoId)
+                            else api.removeFromCustomPlaylist(playlist.id, videoId),
+                            null,
+                        )
+                    }
+                val updated = done.playlist
+                customPlaylists =
+                    if (updated != null) {
+                        customPlaylists?.map { if (it.id == updated.id) updated else it }
+                    } else {
+                        quietly { api.getPlaylists(type = "custom").data } ?: customPlaylists
+                    }
                 onMessage(
-                    if (inPlaylist) "Added to ${playlist.name}" else "Taken out of ${playlist.name}"
+                    done.message
+                        ?: if (inPlaylist) "Added to ${playlist.name}"
+                        else "Taken out of ${playlist.name}"
                 )
                 changes?.changed(Area.PLAYLISTS)
                 coordinator?.watchLaterChanged(playlist.name)
@@ -321,12 +340,20 @@ class VideoModel(
     fun createPlaylist(name: String, onMessage: (String) -> Unit) {
         scope.launch {
             try {
-                val created = api.createCustomPlaylist(name)
-                val withVideo = api.addToCustomPlaylist(created.id, videoId)
-                customPlaylists = customPlaylists.orEmpty() + withVideo
-                onMessage("Made ${created.name} and added the video")
+                val withVideo =
+                    if (playlists != null) {
+                        val done = playlists.make(name, listOf(videoId))
+                        done.message?.let(onMessage)
+                        done.playlist
+                    } else {
+                        api.addToCustomPlaylist(api.createCustomPlaylist(name).id, videoId)
+                    }
+                customPlaylists =
+                    if (withVideo != null) customPlaylists.orEmpty() + withVideo
+                    else quietly { api.getPlaylists(type = "custom").data } ?: customPlaylists
+                onMessage("Made $name and added the video")
                 changes?.changed(Area.PLAYLISTS)
-                coordinator?.watchLaterChanged(created.name)
+                coordinator?.watchLaterChanged(name)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -375,6 +402,7 @@ fun VideoScreen(videoId: String, playlistId: String?) {
                 app.jellyfin,
                 app.seen,
                 app.changes,
+                app.playlists,
             )
         }
     FollowChanges("video", Area.VIDEOS, Area.PLAYLISTS) { model.refreshQuietly() }

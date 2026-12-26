@@ -89,6 +89,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import dev.jdtech.tubedroid.desktop.ui.openInBrowser
 
 // The pieces the JRWI pages are made of, in the archiver's look: its pictures, the labels on them,
 // cards, tags and pills, comments as the site shows them, and the pages' header
@@ -117,17 +118,7 @@ fun JrwiImage(
  * Opens an address in the browser, or the mail program. Only web and mail addresses: a link in a
  * post's text can be anything, and no other kind is handed on.
  */
-fun openUrl(url: String?) {
-    val scheme = url?.substringBefore(':', "")?.lowercase() ?: return
-    if (scheme !in OPENABLE_SCHEMES) return
-    runCatching {
-        val desktop = java.awt.Desktop.getDesktop()
-        if (scheme == "mailto") desktop.mail(java.net.URI(url))
-        else desktop.browse(java.net.URI(url))
-    }
-}
-
-private val OPENABLE_SCHEMES = setOf("http", "https", "mailto")
+fun openUrl(url: String?) = openInBrowser(url)
 
 /** What went wrong with the archiver, in words for the page. */
 fun jrwiErrorText(e: Throwable): String =

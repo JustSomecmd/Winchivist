@@ -46,6 +46,16 @@ class AppSettings(private val prefs: Preferences = Preferences.userRoot().node("
      */
     var offerDeleteDownloads: Boolean by storedBoolean("offer_delete_downloads", true)
 
+    // Each playlist's sort order on this PC, as "id=ORDER;id=ORDER", kept by [Playlists]
+    private var playlistOrdersText: String? by stored<String?>("playlist_orders", null)
+
+    /** Each playlist's sort order on this PC, as [Playlists] writes it. */
+    var playlistOrders: String
+        get() = playlistOrdersText.orEmpty()
+        set(value) {
+            playlistOrdersText = value.ifEmpty { null }
+        }
+
     /**
      * What plays after a JRWI episode that a Just Rolled With It is about, when nothing's chosen in
      * time: [AFTER_ROLLED_NEXT], the next episode, or [AFTER_ROLLED_ROLLED].
