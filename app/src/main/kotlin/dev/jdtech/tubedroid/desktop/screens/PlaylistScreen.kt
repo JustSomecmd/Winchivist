@@ -140,7 +140,7 @@ class PlaylistModel(
     var order by mutableStateOf(playlists?.orderOf(playlistId) ?: TaPlaylistOrder.PLAYLIST)
         private set
 
-    fun setOrder(order: TaPlaylistOrder) {
+    fun pickOrder(order: TaPlaylistOrder) {
         this.order = order
         playlists?.setOrder(playlistId, order)
     }
@@ -355,7 +355,7 @@ fun PlaylistScreen(playlistId: String) {
                             options = TaPlaylistOrder.entries,
                             selected = model.order,
                             label = ::orderName,
-                            onSelect = model::setOrder,
+                            onSelect = model::pickOrder,
                         )
                     }
                 }
